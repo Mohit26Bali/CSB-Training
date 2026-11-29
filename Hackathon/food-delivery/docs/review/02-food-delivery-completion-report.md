@@ -119,6 +119,10 @@ Screenshots: `evidence/after-*.png` next to the earlier `current-*.png` for comp
 
 ---
 
-## 6. What is next (needs you)
+## 6. Decision: Phase 3 and 4 skipped
+
+On 2026-11-29 the owner decided to skip Phase 3 (staff accounts, opening hours and pause, delivery rules, notifications, revenue definitions) and Phase 4 (migrations, cookie auth, Docker and CI, OpenAPI, registration rate limit). They are recorded as known limitations in the README. Project 01 is closed. What remains are the owner's own checks from section 5 and the earlier note: rotate the MySQL password, run the Postman collection, check indexes on MySQL, and push.
+
+## 7. If the work is ever picked up again
 
 Phase 3 starts when you answer the questions that block it: opening hours and a pause switch (Q1), who creates kitchen accounts (Q2), what happens to a READY order that is never delivered and how long an unaccepted order may wait (Q3), revenue definitions (Q4), delivery areas and times (Q5), notifications (Q6). Phase 4: Flyway, cookie auth, Docker and CI.

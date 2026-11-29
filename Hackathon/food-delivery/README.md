@@ -163,8 +163,8 @@ and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `
 ## Known limitations
 
 - The timer colours on the kitchen board (amber after 15 minutes, red after 30) are display defaults in `src/config.ts`, not a business rule: the restaurant has not said how long is too long.
-- Staff accounts, opening hours or a pause switch, delivery areas and times, and notifications are not built yet; they wait for answers to the questions in `docs/review/01-food-delivery-audit.md`.
-
+- **Deliberately not built** (decided to skip, so each is a known gap rather than a surprise): kitchen staff accounts (the two kitchen logins are seeded; there is no screen to add or disable staff); opening hours and a pause switch (orders are accepted at any time); delivery areas, ETAs and a delivery-person role (the kitchen marks an order Delivered); what happens to an order that stays READY or a PLACED order nobody accepts; notifications and sounds; revenue definitions beyond the labels on the sales page. The open questions are in `docs/review/01-food-delivery-audit.md` (section 7).
+- Not built for the same reason (quality extras): database migrations (Flyway), httpOnly-cookie login, Docker and CI, an OpenAPI document, and a rate limit on registration.
 - No online payment, delivery tracking on a map, coupons or ratings.
 - Login throttling is in memory, so it resets on restart (it limits per username and address, and per address overall).
 - Behind a reverse proxy the throttle sees the proxy's address unless the proxy passes the client address on (`server.forward-headers-strategy`).
