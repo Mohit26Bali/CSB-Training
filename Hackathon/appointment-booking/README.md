@@ -42,7 +42,7 @@ machine only. Without the `dev` profile the app needs `DB_USERNAME`, `DB_PASSWOR
 
 | Rule | Result |
 |---|---|
-| A slot cannot be double-booked: one live (pending or confirmed) appointment per slot | `409` |
+| A slot cannot be double-booked: one live (pending or confirmed) appointment per slot. If the customer who holds it books it again (a double click, a retry) they get their own appointment back (`200`), not an error | `409` / `200` |
 | Past slots cannot be booked; slots can only be created for the future, up to 60 days ahead, 15 to 180 minutes long and ending the same day | `400` field errors |
 | A provider's slots cannot overlap (a slot may start exactly when another ends) | `409` |
 | A customer cannot hold two live appointments at the same time, with any provider | `409` |
@@ -55,7 +55,7 @@ machine only. Without the `dev` profile the app needs `DB_USERNAME`, `DB_PASSWOR
 **Concurrency:** booking, confirming and cancelling take a row lock on the slot (under `READ_COMMITTED`, and before the appointment is loaded), booking also locks the customer, and slot creation locks the provider, so five customers racing for one slot make one appointment, one customer clicking two overlapping slots gets only one, and two requests creating the same window make one set of slots. The tests check all of this with parallel threads.
 
 Provider pictures are looked up by speciality (`/providers/<speciality>.jpg`); without one the provider's initials are shown on a coloured disc.
-Slots are shown in the server's local time; there is no time-zone handling.
+Slot times are wall-clock times at the practice (a clinic's 10:00 is 10:00 for everyone). "Now" (is a slot in the past? is it inside the cancellation notice?) is read in the practice's time zone, `APP_TIMEZONE` (default `Asia/Kolkata`), whatever zone the server runs in. Every response carries an `X-Request-Id`, also on the log lines.
 
 ## API
 
@@ -68,14 +68,16 @@ All endpoints except login and register need `Authorization: Bearer <token>`.
 | GET | /api/auth/me | any | Current user |
 | GET | /api/providers?search= | any signed-in user | Providers with free slots in the next 14 days and the first free time |
 | GET | /api/providers/{id}/slots?from=&days= | any signed-in user | Upcoming slots, each AVAILABLE or taken (no customer details) |
-| POST | /api/appointments | CUSTOMER | Book `{slotId, reason?}` |
-| GET | /api/appointments/my?scope=upcoming|previous | CUSTOMER | Own appointments |
-| DELETE | /api/appointments/{id}?reason= | CUSTOMER | Cancel up to 2 hours before |
+| GET | /api/health | public | `{"status":"UP"}` |
+| POST | /api/appointments | CUSTOMER | Book `{slotId, reason?}`: `201` when created, `200` with the existing appointment when you already hold that slot |
+| GET | /api/appointments/my?scope=&page=&size= | CUSTOMER | Own appointments. `scope` is `upcoming`, `previous` or `all`; `page` (from 0) and `size` (1 to 100) are optional and need `upcoming` or `previous`; without them every match is returned |
+| POST | /api/appointments/{id}/cancel | CUSTOMER | Cancel up to 2 hours before, `{reason?}` in the body |
+| DELETE | /api/appointments/{id}?reason= | CUSTOMER | The same, with the reason in the URL (kept for older clients) |
 | GET | /api/provider/slots?from=&days= | SERVICE_PROVIDER | Own calendar with customers |
 | POST | /api/provider/slots | SERVICE_PROVIDER | One slot `{date, startTime, minutes}` |
 | POST | /api/provider/slots/bulk | SERVICE_PROVIDER | Many slots `{date, fromTime, toTime, minutes}` (all or nothing) |
 | DELETE | /api/provider/slots/{id} | SERVICE_PROVIDER | Withdraw an unbooked slot |
-| GET | /api/provider/appointments?status=&date=&search= | SERVICE_PROVIDER | Own appointments, pending first |
+| GET | /api/provider/appointments?status=&date=&search=&page=&size= | SERVICE_PROVIDER | Own appointments, pending first. Filtering and paging happen in SQL; without `page`/`size` every match is returned |
 | PUT | /api/provider/appointments/{id}/confirm | SERVICE_PROVIDER | Confirm |
 | PUT | /api/provider/appointments/{id}/cancel | SERVICE_PROVIDER | Cancel with a reason `{reason}` |
 | GET/PUT | /api/provider/profile | SERVICE_PROVIDER | Read or edit the public profile |
@@ -113,7 +115,7 @@ Data processing in the services uses Java Streams. Tables are created by Hiberna
 
 ```bash
 cd backend
-./mvnw test        # 34 tests on in-memory H2 (no MySQL needed): slot rules, bulk creation, browsing, booking, overlaps, notice period, provider decisions, search, profile, dashboard, roles, parallel bookings and slot creation
+./mvnw test        # 58 tests on in-memory H2 (no MySQL needed): slot rules, bulk creation, browsing, booking, overlaps, notice period, provider decisions, search, profile, dashboard, roles, retried bookings, paging, the bounded dashboard, the practice clock, login throttling, parallel bookings and slot creation
 ```
 
 API walkthrough with the Postman CLI (backend must be running; the run is repeatable):

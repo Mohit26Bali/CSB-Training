@@ -1,6 +1,7 @@
 package com.hackathon.appointment.config;
 
 import java.time.DayOfWeek;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -74,8 +75,10 @@ public class DataInitializer implements CommandLineRunner {
     private final SlotRepository slots;
     private final AppointmentRepository appointments;
     private final PasswordEncoder encoder;
+    private final Clock clock;
 
-    public DataInitializer(UserRepository users, ProviderRepository providers, SlotRepository slots, AppointmentRepository appointments, PasswordEncoder encoder) {
+    public DataInitializer(UserRepository users, ProviderRepository providers, SlotRepository slots, AppointmentRepository appointments, PasswordEncoder encoder, Clock clock) {
+        this.clock = clock;
         this.users = users;
         this.providers = providers;
         this.slots = slots;
@@ -116,8 +119,8 @@ public class DataInitializer implements CommandLineRunner {
 
     private void seedSlotsAndAppointments() {
         Random random = new Random(20);
-        LocalDate today = LocalDate.now();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDate today = LocalDate.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         List<User> customers = users.findAll().stream().filter(u -> u.getRole() == Role.CUSTOMER).sorted((a, b) -> a.getUsername().compareTo(b.getUsername())).toList();
         User aarav = customers.stream().filter(u -> u.getUsername().equals("aarav.sharma")).findFirst().orElseThrow();
 

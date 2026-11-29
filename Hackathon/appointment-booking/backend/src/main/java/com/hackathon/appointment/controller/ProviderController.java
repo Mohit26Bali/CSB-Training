@@ -63,11 +63,13 @@ public class ProviderController {
         return ResponseEntity.noContent().build();
     }
 
+    /** Pending first, then by time. page (from 0) and size (1 to 100) are optional; without them every match is returned, as before. */
     @GetMapping("/appointments")
     public List<AppointmentResponse> appointments(@RequestParam(required = false) AppointmentStatus status,
                                                   @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
-                                                  @RequestParam(required = false) String search, Authentication authentication) {
-        return service.appointments(authentication.getName(), status, date, search);
+                                                  @RequestParam(required = false) String search, @RequestParam(required = false) Integer page,
+                                                  @RequestParam(required = false) Integer size, Authentication authentication) {
+        return service.appointments(authentication.getName(), status, date, search, page, size);
     }
 
     @PutMapping("/appointments/{id}/confirm")

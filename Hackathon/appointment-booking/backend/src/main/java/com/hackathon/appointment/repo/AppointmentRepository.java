@@ -5,6 +5,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -54,4 +55,47 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
 
     @EntityGraph(attributePaths = { "slot", "slot.provider", "slot.provider.user", "customer" })
     List<Appointment> findByCustomerOrderBySlotStartTimeAsc(User customer);
+
+    /** The live appointment on a slot, if any (at most one exists). */
+    @EntityGraph(attributePaths = { "slot", "slot.provider", "slot.provider.user", "customer" })
+    Optional<Appointment> findFirstBySlotAndStatusIn(Slot slot, Collection<AppointmentStatus> statuses);
+
+    /** The appointments with these ids, with slot, provider and customer loaded in one query. The caller restores the order. */
+    @EntityGraph(attributePaths = { "slot", "slot.provider", "slot.provider.user", "customer" })
+    List<Appointment> findByIdIn(Collection<Long> ids);
+
+    /**
+     * Ids of a provider's appointments in the given statuses and time range that match the search ("%text%", lower case: the customer's
+     * name or username, the note, or the number AP-3053), pending first and then by start time. Filtering and paging happen in SQL.
+     */
+    @Query("""
+            select a.id from Appointment a join a.slot s join a.customer c
+            where s.provider = :provider and a.status in :statuses and s.startTime >= :from and s.startTime < :to
+              and (lower(c.fullname) like :q or lower(c.username) like :q or lower(coalesce(a.reason, '')) like :q
+                   or lower(concat('ap-', cast(a.id + 3000 as string))) like :q)
+            order by case when a.status = :pending then 0 else 1 end, s.startTime asc
+            """)
+    List<Long> providerAppointmentIds(@Param("provider") Provider provider, @Param("statuses") Collection<AppointmentStatus> statuses,
+                                      @Param("pending") AppointmentStatus pending, @Param("from") LocalDateTime from, @Param("to") LocalDateTime to,
+                                      @Param("q") String q, Pageable pageable);
+
+    /** A customer's live appointments that have not ended, soonest first. */
+    @Query("select a.id from Appointment a join a.slot s where a.customer = :customer and a.status in :live and s.endTime > :now order by s.startTime asc")
+    List<Long> upcomingIds(@Param("customer") User customer, @Param("live") Collection<AppointmentStatus> live, @Param("now") LocalDateTime now, Pageable pageable);
+
+    /** Everything else of a customer's (cancelled, or over), most recent first. */
+    @Query("select a.id from Appointment a join a.slot s where a.customer = :customer and (a.status not in :live or s.endTime <= :now) order by s.startTime desc")
+    List<Long> previousIds(@Param("customer") User customer, @Param("live") Collection<AppointmentStatus> live, @Param("now") LocalDateTime now, Pageable pageable);
+
+    // ---------- the provider dashboard: counts in SQL, only the next few rows loaded ----------
+
+    @Query("select count(a) from Appointment a where a.slot.provider = :provider and a.status in :statuses and a.slot.startTime >= :from and a.slot.startTime < :to")
+    long countLive(@Param("provider") Provider provider, @Param("statuses") Collection<AppointmentStatus> statuses, @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
+    @Query("select count(a) from Appointment a where a.slot.provider = :provider and a.status = :status and a.slot.startTime > :now")
+    long countAhead(@Param("provider") Provider provider, @Param("status") AppointmentStatus status, @Param("now") LocalDateTime now);
+
+    @EntityGraph(attributePaths = { "slot", "slot.provider", "slot.provider.user", "customer" })
+    @Query("select a from Appointment a where a.slot.provider = :provider and a.status in :statuses and a.slot.startTime > :now order by a.slot.startTime")
+    List<Appointment> nextLive(@Param("provider") Provider provider, @Param("statuses") Collection<AppointmentStatus> statuses, @Param("now") LocalDateTime now, Pageable pageable);
 }

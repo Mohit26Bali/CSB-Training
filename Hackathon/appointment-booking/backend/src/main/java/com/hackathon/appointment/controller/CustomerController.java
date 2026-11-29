@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.hackathon.appointment.dto.AppointmentRequest;
 import com.hackathon.appointment.dto.AppointmentResponse;
 import com.hackathon.appointment.dto.ProviderResponse;
+import com.hackathon.appointment.dto.ReasonBody;
 import com.hackathon.appointment.dto.SlotResponse;
 import com.hackathon.appointment.service.AppointmentService;
 
@@ -46,16 +47,27 @@ public class CustomerController {
         return service.providerSlots(id, from, days);
     }
 
+    /** Book a slot: 201 Created, or 200 OK with the existing appointment when the customer already holds that slot (a retry or a double click). */
     @PostMapping("/appointments")
     public ResponseEntity<AppointmentResponse> book(@Valid @RequestBody AppointmentRequest body, Authentication authentication) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(service.book(authentication.getName(), body));
+        AppointmentService.Booking booking = service.bookOrFind(authentication.getName(), body);
+        return ResponseEntity.status(booking.created() ? HttpStatus.CREATED : HttpStatus.OK).body(booking.appointment());
     }
 
+    /** scope: upcoming, previous or all. page (from 0) and size (1 to 100) are optional and need upcoming or previous. */
     @GetMapping("/appointments/my")
-    public List<AppointmentResponse> mine(@RequestParam(required = false) String scope, Authentication authentication) {
-        return service.mine(authentication.getName(), scope);
+    public List<AppointmentResponse> mine(@RequestParam(required = false) String scope, @RequestParam(required = false) Integer page,
+                                          @RequestParam(required = false) Integer size, Authentication authentication) {
+        return service.mine(authentication.getName(), scope, page, size);
     }
 
+    /** Cancel up to the notice period before the start. The reason travels in the body, so it does not end up in access logs. */
+    @PostMapping("/appointments/{id}/cancel")
+    public AppointmentResponse cancelWithReason(@PathVariable Long id, @Valid @RequestBody(required = false) ReasonBody body, Authentication authentication) {
+        return service.cancelOwn(authentication.getName(), id, body == null ? null : body.reason());
+    }
+
+    /** The original form, kept so existing clients keep working: the reason is a query parameter. Prefer POST /appointments/{id}/cancel. */
     @DeleteMapping("/appointments/{id}")
     public AppointmentResponse cancel(@PathVariable Long id, @RequestParam(required = false) String reason, Authentication authentication) {
         return service.cancelOwn(authentication.getName(), id, reason);

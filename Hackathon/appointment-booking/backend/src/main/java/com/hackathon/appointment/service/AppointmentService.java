@@ -1,10 +1,14 @@
 package com.hackathon.appointment.service;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Function;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
@@ -14,6 +18,8 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -48,6 +54,7 @@ import com.hackathon.appointment.repo.UserRepository;
  * Providers, their slots and the appointments customers make. Every change to a slot's appointment first takes that slot's row lock
  * (under READ_COMMITTED, and before the appointment is loaded), so a slot can never be double-booked; creating slots locks the provider row
  * so two requests cannot create overlapping slots; booking also locks the customer row so they cannot hold two appointments at once.
+ * "Now" is read on the practice's clock (app.timezone), and the lists and the provider dashboard are computed in SQL, a page at a time.
  */
 @Service
 public class AppointmentService {
@@ -60,8 +67,17 @@ public class AppointmentService {
     private final SlotRepository slots;
     private final AppointmentRepository appointments;
     private final UserRepository users;
+    private final Clock clock;
 
-    public AppointmentService(ProviderRepository providers, SlotRepository slots, AppointmentRepository appointments, UserRepository users) {
+    /** The result of booking: the appointment, and whether this call created it (false when the customer already held that slot). */
+    public record Booking(AppointmentResponse appointment, boolean created) {
+    }
+
+    static final int DEFAULT_PAGE_SIZE = 20;
+    static final int MAX_PAGE_SIZE = 100;
+
+    public AppointmentService(ProviderRepository providers, SlotRepository slots, AppointmentRepository appointments, UserRepository users, Clock clock) {
+        this.clock = clock;
         this.providers = providers;
         this.slots = slots;
         this.appointments = appointments;
@@ -73,7 +89,7 @@ public class AppointmentService {
     /** Providers (optionally filtered by text) with the number of free slots in the next 14 days and the first free time. */
     @Transactional(readOnly = true)
     public List<ProviderResponse> providers(String search) {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         LocalDateTime to = now.plusDays(14);
         Set<Long> taken = appointments.findLiveBetween(LIVE, now, to).stream().map(a -> a.getSlot().getId()).collect(Collectors.toSet());
         Map<Long, List<Slot>> free = slots.findOpenBetween(now, to).stream().filter(s -> !taken.contains(s.getId()))
@@ -92,7 +108,7 @@ public class AppointmentService {
     @Transactional(readOnly = true)
     public List<SlotResponse> providerSlots(Long providerId, LocalDate from, Integer days) {
         Provider provider = providers.findWithUserById(providerId).orElseThrow(() -> new ResourceNotFoundException("Provider " + providerId + " not found"));
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         LocalDate start = from == null || from.isBefore(now.toLocalDate()) ? now.toLocalDate() : from;
         LocalDateTime lower = start.equals(now.toLocalDate()) ? now : start.atStartOfDay();
         return slotsWithAppointments(provider, lower, start.plusDays(range(days)).atStartOfDay(), false);
@@ -115,49 +131,101 @@ public class AppointmentService {
     // ---------- customers ----------
 
     @PreAuthorize("hasRole('CUSTOMER')")
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED)   // needed here too: a call from the overload below does not pass through the proxy
     public AppointmentResponse book(String username, AppointmentRequest request) {
+        return bookOrFind(username, request).appointment();
+    }
+
+    /**
+     * Books a slot. If the customer already holds a live appointment on that slot (a double click, a retry after a slow network) the
+     * existing appointment is returned instead of an error, so a request that succeeded is never reported as having failed.
+     */
+    @PreAuthorize("hasRole('CUSTOMER')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Booking bookOrFind(String username, AppointmentRequest request) {
         Slot slot = slots.findByIdForUpdate(request.slotId()).orElseThrow(() -> new ResourceNotFoundException("Slot " + request.slotId() + " not found"));
         User customer = users.findByUsernameForUpdate(username).orElseThrow(() -> new ResourceNotFoundException("User " + username + " not found"));
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
+        Optional<Appointment> existing = appointments.findFirstBySlotAndStatusIn(slot, LIVE);
+        if (existing.isPresent() && existing.get().getCustomer().getId().equals(customer.getId())) {
+            return new Booking(AppointmentResponse.of(existing.get(), now), false);
+        }
         if (slot.isClosed()) {
             throw new BusinessRuleException("This slot is no longer offered");
         }
         if (!slot.getStartTime().isAfter(now)) {
             throw new FieldValidationException("slotId", "That time has already passed. Choose a later slot");
         }
-        if (appointments.existsBySlotAndStatusIn(slot, LIVE)) {
+        if (existing.isPresent()) {
             throw new ConflictException("This slot has just been taken. Please choose another one");
         }
         if (appointments.countOwnOverlapping(customer, LIVE, slot.getStartTime(), slot.getEndTime()) > 0) {
             throw new ConflictException("You already have an appointment at that time");
         }
-        Appointment saved = appointments.save(new Appointment(slot, customer, clean(request.reason())));
-        return AppointmentResponse.of(saved, now);
+        Appointment saved = appointments.save(new Appointment(slot, customer, clean(request.reason()), now));
+        return new Booking(AppointmentResponse.of(saved, now), true);
     }
 
     /** Own appointments. scope: upcoming (live and not over), previous (everything else) or all. */
     @PreAuthorize("hasRole('CUSTOMER')")
     @Transactional(readOnly = true)
     public List<AppointmentResponse> mine(String username, String scope) {
-        LocalDateTime now = LocalDateTime.now();
+        return mine(username, scope, null, null);
+    }
+
+    /** Same, one page at a time for upcoming or previous (page from 0, size 1 to 100). "all" is not paged. */
+    @PreAuthorize("hasRole('CUSTOMER')")
+    @Transactional(readOnly = true)
+    public List<AppointmentResponse> mine(String username, String scope, Integer page, Integer size) {
         String wanted = scope == null || scope.isBlank() ? "all" : scope.toLowerCase(Locale.ROOT);
         if (!Set.of("all", "upcoming", "previous").contains(wanted)) {
             throw new FieldValidationException("scope", "Scope must be upcoming, previous or all");
         }
-        List<Appointment> own = appointments.findByCustomerOrderBySlotStartTimeAsc(user(username));
-        Stream<Appointment> upcoming = own.stream().filter(a -> upcoming(a, now));
-        Stream<Appointment> previous = own.stream().filter(a -> !upcoming(a, now)).sorted(Comparator.comparing((Appointment a) -> a.getSlot().getStartTime()).reversed());
-        Stream<Appointment> chosen = switch (wanted) {
-            case "upcoming" -> upcoming;
-            case "previous" -> previous;
-            default -> Stream.concat(upcoming, previous);
+        Pageable pageable = pageable(page, size);
+        if (wanted.equals("all") && pageable.isPaged()) {
+            throw new FieldValidationException("scope", "Paging needs a scope of upcoming or previous");
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        User me = user(username);
+        List<Long> ids = switch (wanted) {
+            case "upcoming" -> appointments.upcomingIds(me, LIVE, now, pageable);
+            case "previous" -> appointments.previousIds(me, LIVE, now, pageable);
+            default -> {
+                List<Long> both = new ArrayList<>(appointments.upcomingIds(me, LIVE, now, Pageable.unpaged()));
+                both.addAll(appointments.previousIds(me, LIVE, now, Pageable.unpaged()));
+                yield both;
+            }
         };
-        return chosen.map(a -> AppointmentResponse.of(a, now)).toList();
+        return load(ids, now);
     }
 
-    private static boolean upcoming(Appointment a, LocalDateTime now) {
-        return LIVE.contains(a.getStatus()) && a.getSlot().getEndTime().isAfter(now);
+    private List<AppointmentResponse> load(List<Long> ids, LocalDateTime now) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Appointment> byId = appointments.findByIdIn(ids).stream().collect(Collectors.toMap(Appointment::getId, Function.identity()));
+        return ids.stream().map(byId::get).filter(Objects::nonNull).map(a -> AppointmentResponse.of(a, now)).toList();
+    }
+
+    private static Pageable pageable(Integer page, Integer size) {
+        if (page == null && size == null) {
+            return Pageable.unpaged();
+        }
+        int p = page == null ? 0 : page;
+        int n = size == null ? DEFAULT_PAGE_SIZE : size;
+        if (p < 0) {
+            throw new FieldValidationException("page", "Page must be 0 or more");
+        }
+        if (n < 1 || n > MAX_PAGE_SIZE) {
+            throw new FieldValidationException("size", "Size must be between 1 and " + MAX_PAGE_SIZE);
+        }
+        return PageRequest.of(p, n);
+    }
+
+    /** "%text%" in lower case; the characters that mean something to LIKE are treated as spaces. */
+    private static String likePattern(String search) {
+        String q = search == null ? "" : search.toLowerCase(Locale.ROOT).replace('%', ' ').replace('_', ' ').trim();
+        return "%" + q + "%";
     }
 
     @PreAuthorize("hasRole('CUSTOMER')")
@@ -170,11 +238,11 @@ public class AppointmentService {
         slots.findByIdForUpdate(peek.getSlotId());
         Appointment appointment = detailed(id);
         requireLive(appointment, "cancelled");
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         if (!appointment.getSlot().getStartTime().isAfter(now.plusHours(AppointmentResponse.CANCEL_NOTICE_HOURS))) {
             throw new BusinessRuleException("Appointments can be cancelled up to " + AppointmentResponse.CANCEL_NOTICE_HOURS + " hours before they start. Please contact the provider");
         }
-        appointment.cancel(username, clean(reason));
+        appointment.cancel(username, clean(reason), now);
         return AppointmentResponse.of(appointment, now);
     }
 
@@ -184,7 +252,7 @@ public class AppointmentService {
     @Transactional(readOnly = true)
     public List<SlotResponse> mySlots(String username, LocalDate from, Integer days) {
         Provider provider = providerOf(username);
-        LocalDate start = from == null ? LocalDate.now() : from;
+        LocalDate start = from == null ? LocalDate.now(clock) : from;
         return slotsWithAppointments(provider, start.atStartOfDay(), start.plusDays(range(days)).atStartOfDay(), true);
     }
 
@@ -222,7 +290,7 @@ public class AppointmentService {
     }
 
     private Slot newSlot(Provider provider, LocalDateTime start, int minutes) {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         if (!start.isAfter(now)) {
             throw new FieldValidationException("date", "Slots can only be created for a time in the future");
         }
@@ -261,15 +329,19 @@ public class AppointmentService {
     @PreAuthorize("hasRole('SERVICE_PROVIDER')")
     @Transactional(readOnly = true)
     public List<AppointmentResponse> appointments(String username, AppointmentStatus status, LocalDate date, String search) {
-        LocalDateTime now = LocalDateTime.now();
-        String q = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
-        return appointments.findAllForProvider(providerOf(username)).stream()
-                .filter(a -> status == null || a.getStatus() == status)
-                .filter(a -> date == null || a.getSlot().getStartTime().toLocalDate().equals(date))
-                .filter(a -> q.isEmpty() || Stream.of(a.getCustomer().getFullname(), a.getCustomer().getUsername(), a.getReason(), "ap-" + (3000 + a.getId()))
-                        .anyMatch(s -> s != null && s.toLowerCase(Locale.ROOT).contains(q)))
-                .sorted(Comparator.comparing((Appointment a) -> a.getStatus() == AppointmentStatus.PENDING ? 0 : 1).thenComparing(a -> a.getSlot().getStartTime()))
-                .map(a -> AppointmentResponse.of(a, now)).toList();
+        return appointments(username, status, date, search, null, null);
+    }
+
+    /** The provider's appointments, pending first then by time. Filtering and paging happen in SQL; without page and size, every match. */
+    @PreAuthorize("hasRole('SERVICE_PROVIDER')")
+    @Transactional(readOnly = true)
+    public List<AppointmentResponse> appointments(String username, AppointmentStatus status, LocalDate date, String search, Integer page, Integer size) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime from = date == null ? LocalDateTime.of(2000, 1, 1, 0, 0) : date.atStartOfDay();
+        LocalDateTime to = date == null ? LocalDateTime.of(2100, 1, 1, 0, 0) : date.plusDays(1).atStartOfDay();
+        Set<AppointmentStatus> statuses = status == null ? EnumSet.allOf(AppointmentStatus.class) : EnumSet.of(status);
+        List<Long> ids = appointments.providerAppointmentIds(providerOf(username), statuses, AppointmentStatus.PENDING, from, to, likePattern(search), pageable(page, size));
+        return load(ids, now);
     }
 
     @PreAuthorize("hasRole('SERVICE_PROVIDER')")
@@ -280,11 +352,11 @@ public class AppointmentService {
         if (appointment.getStatus() != AppointmentStatus.PENDING) {
             throw new InvalidStatusException("Only a pending appointment can be confirmed (this one is " + appointment.getStatus() + ")");
         }
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         if (!appointment.getSlot().getStartTime().isAfter(now)) {
             throw new BusinessRuleException("That appointment time has already passed");
         }
-        appointment.confirm(username);
+        appointment.confirm(username, now);
         return AppointmentResponse.of(appointment, now);
     }
 
@@ -298,11 +370,11 @@ public class AppointmentService {
         lockOwned(username, id);
         Appointment appointment = detailed(id);
         requireLive(appointment, "cancelled");
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         if (appointment.getSlot().getEndTime().isBefore(now)) {
             throw new BusinessRuleException("A past appointment cannot be cancelled");
         }
-        appointment.cancel(username, why);
+        appointment.cancel(username, why, now);
         return AppointmentResponse.of(appointment, now);
     }
 
@@ -335,11 +407,12 @@ public class AppointmentService {
     @Transactional(readOnly = true)
     public ProviderDashboard dashboard(String username) {
         Provider provider = providerOf(username);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         LocalDate today = now.toLocalDate();
         LocalDateTime weekEnd = today.plusDays(7).atStartOfDay();
-        List<Appointment> all = appointments.findAllForProvider(provider);
-        Set<Long> taken = all.stream().filter(a -> LIVE.contains(a.getStatus())).map(a -> a.getSlot().getId()).collect(Collectors.toSet());
+        // the next seven days only: bounded however many appointments the provider has ever had
+        Set<Long> taken = appointments.findForProviderBetween(provider, today.atStartOfDay(), weekEnd).stream()
+                .filter(a -> LIVE.contains(a.getStatus())).map(a -> a.getSlot().getId()).collect(Collectors.toSet());
         List<Slot> week = slots.findOpenFor(provider, today.atStartOfDay(), weekEnd);
         List<DayCount> days = IntStream.range(0, 7).mapToObj(i -> {
             LocalDate d = today.plusDays(i);
@@ -348,14 +421,13 @@ public class AppointmentService {
         }).toList();
         int total = week.size();
         int booked = days.stream().mapToInt(DayCount::booked).sum();
-        List<Appointment> ahead = all.stream().filter(a -> LIVE.contains(a.getStatus()) && a.getSlot().getStartTime().isAfter(now)).toList();
         return new ProviderDashboard(
-                all.stream().filter(a -> LIVE.contains(a.getStatus()) && a.getSlot().getStartTime().toLocalDate().equals(today)).count(),
-                ahead.stream().filter(a -> a.getStatus() == AppointmentStatus.PENDING).count(),
-                ahead.stream().filter(a -> a.getStatus() == AppointmentStatus.CONFIRMED).count(),
+                appointments.countLive(provider, LIVE, today.atStartOfDay(), today.plusDays(1).atStartOfDay()),
+                appointments.countAhead(provider, AppointmentStatus.PENDING, now),
+                appointments.countAhead(provider, AppointmentStatus.CONFIRMED, now),
                 (int) week.stream().filter(s -> s.getStartTime().isAfter(now) && !taken.contains(s.getId())).count(),
                 booked, total == 0 ? 0 : Math.round(booked * 100f / total), days,
-                ahead.stream().sorted(Comparator.comparing((Appointment a) -> a.getSlot().getStartTime())).limit(5).map(a -> AppointmentResponse.of(a, now)).toList());
+                appointments.nextLive(provider, LIVE, now, PageRequest.of(0, 5)).stream().map(a -> AppointmentResponse.of(a, now)).toList());
     }
 
     // ---------- helpers ----------

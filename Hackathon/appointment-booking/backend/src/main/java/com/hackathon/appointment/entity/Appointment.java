@@ -9,6 +9,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
+import jakarta.persistence.Index;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
@@ -16,7 +17,10 @@ import jakarta.persistence.Table;
 
 /** A customer's booking of one slot. At most one PENDING or CONFIRMED appointment exists per slot at any time. */
 @Entity
-@Table(name = "appointments")
+@Table(name = "appointments", indexes = {
+        @Index(name = "idx_appt_slot_status", columnList = "slot_id, status"),
+        @Index(name = "idx_appt_customer", columnList = "customer_id")
+})
 public class Appointment {
 
     @Id
@@ -56,20 +60,26 @@ public class Appointment {
     }
 
     public Appointment(Slot slot, User customer, String reason) {
+        this(slot, customer, reason, LocalDateTime.now());
+    }
+
+    /** createdAt is passed in so the service can use the practice's clock and time zone. */
+    public Appointment(Slot slot, User customer, String reason, LocalDateTime createdAt) {
+        this.createdAt = createdAt;
         this.slot = slot;
         this.customer = customer;
         this.reason = reason;
     }
 
-    public void confirm(String provider) {
+    public void confirm(String provider, LocalDateTime now) {
         this.status = AppointmentStatus.CONFIRMED;
-        this.confirmedAt = LocalDateTime.now();
+        this.confirmedAt = now;
         this.confirmedBy = provider;
     }
 
-    public void cancel(String by, String reason) {
+    public void cancel(String by, String reason, LocalDateTime now) {
         this.status = AppointmentStatus.CANCELLED;
-        this.cancelledAt = LocalDateTime.now();
+        this.cancelledAt = now;
         this.cancelledBy = by;
         this.cancelReason = reason;
     }

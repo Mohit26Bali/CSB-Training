@@ -8,6 +8,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
+import jakarta.persistence.Index;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
@@ -15,7 +16,7 @@ import jakarta.persistence.Table;
 
 /** A window of time a provider offers, [startTime, endTime). A closed slot has been withdrawn and cannot be booked. */
 @Entity
-@Table(name = "slots")
+@Table(name = "slots", indexes = @Index(name = "idx_slots_provider_start", columnList = "provider_id, startTime"))
 public class Slot {
 
     @Id
