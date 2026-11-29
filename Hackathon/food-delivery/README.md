@@ -35,8 +35,8 @@ machine only. Without the `dev` profile the app needs `DB_USERNAME`, `DB_PASSWOR
 
 ## Features
 
-- **Customer:** a 28-dish menu with a photo, a veg / non-veg mark and a price, filters (category, vegetarian only, search), a cart that is kept in the browser, a checkout with address, mobile number and a note, a live total with tax and delivery, and My orders with a five-step progress tracker and cancel while still placed.
-- **Restaurant:** a live order board (new, accepted, preparing, ready) with one-click next step and reject-with-reason, delivered and cancelled lists, search by order number, customer or phone, menu management (add, edit, switch a dish off when it sells out) and a sales page (today, 7 days, best sellers, orders by status).
+- **Customer:** a 28-dish menu with a photo, a veg / non-veg mark and a price, filters (category, vegetarian only, search), a cart that is kept in the browser and checked against the live menu (a changed price or a sold-out dish is shown, never charged silently), the cart beside the menu on a wide screen and as a cart button, a "View cart" bar and a cart page on a phone, a checkout page with address, mobile number, a note and a last look at the order with its total, and My orders with a five-step progress tracker, cancel while still placed, and older orders on request.
+- **Restaurant:** a full-width live order board (new, accepted, preparing, ready) with one-click next step, a timer on every order that turns amber and then red, reject-with-reason with quick reasons, a live count of new orders on the side rail, delivered and cancelled history a page at a time, search by order number, customer or phone, menu management (a table with a switch per dish) and a sales page (today, 7 days, best sellers, orders by status).
 - Category filtering, order total calculation and a simple sales dashboard (the case's bonus features).
 
 ## Business rules
@@ -111,6 +111,16 @@ frontend/src      api (typed client) · auth (session, route guard) · component
 Controllers handle HTTP only, services hold the business rules, repositories only query.
 Data processing in the services uses Java Streams. Tables are created by Hibernate: `users`, `menu_items` (unique name, category, price, vegetarian, active), `food_orders` (customer FK, status and the time of every step, totals, address, phone) and `order_items` (order and dish FKs, the name and price copied at order time, quantity).
 
+## Front end
+
+React 19, TypeScript, Vite and Tailwind 4. The look is a small design system in `src/index.css`: colours are semantic tokens (ground, surface, ink, muted, line, one chilli accent, status colours), and dark mode redefines the tokens instead of overriding classes. Two self-hosted variable fonts (Fraunces for headings, Hanken Grotesk for the interface; no request goes to Google). Square cards and photographs with hairline borders, a 2 px control radius, one button pair, 44 px minimum targets, visible labels above 48 px fields, and numbers in tabular figures so prices and timers line up. Motion is limited to button and card hover and press, a small count tick on the cart, and respects `prefers-reduced-motion`.
+
+Screens: sign-in and registration (a photograph with nothing written over it), the customer menu / cart / checkout / My orders, and the kitchen's board / menu / sales. The customer sees a top bar; the kitchen sees a side rail on a laptop or larger and a top bar below that.
+
+**Development builds only:** the sign-in page offers buttons that fill in the demo accounts. They live in `src/devAccounts.ts` and are removed from a production build (`npm run build`), so the published demo passwords never reach a deployed bundle.
+
+**This project's front end is hand-built.** Do not run `../tools/apply_look.py` or `apply_theme.py` on it: they would overwrite the design with the generator's template look.
+
 ## Tests
 
 ```bash
@@ -118,8 +128,11 @@ cd backend
 ./mvnw test        # 53 tests on in-memory H2 (no MySQL needed): menu filters and management, totals, price snapshots, validation, double-click guard and idempotency keys, order scopes and paging, cancellation rules, status flow, board, dashboard, roles, login throttling, order history, time zone, parallel orders and status changes
 
 cd ../frontend
-npm test           # 12 unit tests: cart reconciliation against the menu, pricing, checkout keys
+npm test           # 18 unit tests: cart reconciliation against the menu, pricing, checkout keys, money, order age
+npm run e2e        # 39 browser tests (below)
 ```
+
+**Browser tests** (`frontend/e2e`, Playwright, using the Edge or Chrome already on your machine; set `PW_CHANNEL=chrome` for Chrome). `npm run e2e` starts its own backend on in-memory H2 with the demo data (no MySQL, no credentials) and the Vite dev server, then covers: the customer flow (cart survives a reload, double-clicked Place order makes one order, a changed price or sold-out dish blocks a stale checkout, field errors take focus, cancelling, the phone cart), the kitchen (the live board asks only for open orders, paged history, an order from New to Delivered, rejecting with a reason, timers, the menu switch), layout at 390, 768, 1024 and 1440 px (no sideways scroll, nothing under 44 px to tap, on every page), accessibility (axe, WCAG 2.2 AA, every page in light and dark mode), and dialogs and keyboard use (focus stays inside, Escape closes, skip link, focus ring). It reuses servers already running on :8101 and :5101.
 
 API walkthrough with the Postman CLI (backend must be running; the run is repeatable):
 
@@ -148,6 +161,9 @@ The login-page photos in `frontend/public/hero` come from [Pexels](https://www.p
 and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `PEXELS_API_KEY`).
 
 ## Known limitations
+
+- The timer colours on the kitchen board (amber after 15 minutes, red after 30) are display defaults in `src/config.ts`, not a business rule: the restaurant has not said how long is too long.
+- Staff accounts, opening hours or a pause switch, delivery areas and times, and notifications are not built yet; they wait for answers to the questions in `docs/review/01-food-delivery-audit.md`.
 
 - No online payment, delivery tracking on a map, coupons or ratings.
 - Login throttling is in memory, so it resets on restart (it limits per username and address, and per address overall).

@@ -6,15 +6,18 @@ import { customerApi, PAGE_SIZE } from '../../api/endpoints'
 import type { Order } from '../../api/types'
 import { OrderProgress } from '../../components/OrderProgress'
 import { useToast } from '../../components/Toast'
-import { Button, EmptyState, ErrorState, formatDate, formatMoney, LoadingState, Modal, PageHeader, StatusBadge, TextAreaField } from '../../components/ui'
+import { Button, EmptyState, ErrorState, LoadingState, Modal, PageHeader, Segmented, StatusBadge, TextAreaField } from '../../components/ui'
+import { formatDate, formatMoney } from '../../format'
 
-const scopes = [
-  { key: 'active', label: 'On its way' },
-  { key: 'past', label: 'Past orders' },
-] as const
+type Scope = 'active' | 'past'
+
+const scopes: { value: Scope; label: string }[] = [
+  { value: 'active', label: 'On its way' },
+  { value: 'past', label: 'Past orders' },
+]
 
 export function OrdersPage() {
-  const [scope, setScope] = useState<'active' | 'past'>('active')
+  const [scope, setScope] = useState<Scope>('active')
   // Active orders are few, so they are loaded together and refresh themselves. Past orders pile up, so they load a page at a time.
   const active = useQuery({
     queryKey: ['orders', 'mine', 'active'],
@@ -38,20 +41,15 @@ export function OrdersPage() {
     <>
       <PageHeader
         title="My orders"
-        subtitle="Active orders refresh by themselves."
+        subtitle="Orders that are on their way refresh by themselves."
         actions={
-          <Link to="/menu">
-            <Button>Order food</Button>
+          <Link to="/menu" className="btn btn-primary">
+            Order food
           </Link>
         }
       />
-      <div role="tablist" aria-label="Active or past" className="mb-4 flex gap-1">
-        {scopes.map((s) => (
-          <button key={s.key} role="tab" aria-selected={scope === s.key} onClick={() => setScope(s.key)} className={`rounded-lg px-3 py-1.5 text-sm font-medium ${scope === s.key ? 'bg-brand-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
-            {s.label}
-          </button>
-        ))}
-      </div>
+      <Segmented label="Which orders" value={scope} options={scopes} onChange={setScope} className="mb-5 border-b border-line" />
+
       {list.isPending ? (
         <LoadingState />
       ) : list.isError ? (
@@ -59,41 +57,45 @@ export function OrdersPage() {
       ) : orders.length === 0 ? (
         <EmptyState
           title={scope === 'active' ? 'No order on its way' : 'No past orders yet'}
-          action={<Link to="/menu" className="font-medium text-brand-700 hover:underline">Browse the menu</Link>}
+          action={
+            <Link to="/menu" className="btn btn-secondary">
+              Browse the menu
+            </Link>
+          }
         />
       ) : (
         <ul className="space-y-4">
           {orders.map((o) => (
-            <li key={o.id} className={`rounded-xl border border-slate-200 bg-white p-5 shadow-sm ${o.status === 'CANCELLED' ? 'opacity-80' : ''}`}>
+            <li key={o.id} className="card p-5 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <p className="text-xs font-medium text-slate-500">
+                  <p className="text-muted">
                     {o.number} · {formatDate(o.createdAt)}
                   </p>
-                  <h2 className="mt-0.5 flex items-center gap-2 font-semibold text-slate-900">
+                  <h2 className="mt-1 flex flex-wrap items-center gap-3 text-xl font-semibold">
                     {formatMoney(o.total)} <StatusBadge status={o.status} />
                   </h2>
                 </div>
                 {o.canCancel && (
-                  <Button variant="secondary" small onClick={() => setCancelling(o)}>
+                  <Button variant="secondary" compact onClick={() => setCancelling(o)} aria-label={`Cancel order ${o.number}`}>
                     Cancel order
                   </Button>
                 )}
               </div>
-              <div className="my-4">
+              <div className="my-5">
                 <OrderProgress order={o} />
               </div>
-              <ul className="divide-y divide-slate-100 text-sm">
+              <ul className="divide-y divide-line border-y border-line">
                 {o.lines.map((l) => (
-                  <li key={l.menuItemId} className="flex justify-between py-1.5">
-                    <span className="text-slate-800">
+                  <li key={l.menuItemId} className="flex justify-between gap-3 py-2">
+                    <span>
                       {l.quantity} × {l.name}
                     </span>
-                    <span className="text-slate-600">{formatMoney(l.lineTotal)}</span>
+                    <span className="text-muted">{formatMoney(l.lineTotal)}</span>
                   </li>
                 ))}
               </ul>
-              <dl className="mt-2 space-y-0.5 text-xs text-slate-500">
+              <dl className="mt-3 space-y-0.5 text-muted">
                 <div className="flex justify-between">
                   <dt>Tax</dt>
                   <dd>{formatMoney(o.tax)}</dd>
@@ -103,14 +105,14 @@ export function OrdersPage() {
                   <dd>{o.deliveryFee === 0 ? 'Free' : formatMoney(o.deliveryFee)}</dd>
                 </div>
               </dl>
-              <p className="mt-3 text-xs text-slate-500">To: {o.address}</p>
-              {o.notes && <p className="text-xs text-slate-500">“{o.notes}”</p>}
+              <p className="mt-4 text-muted">Delivering to {o.address}</p>
+              {o.notes && <p className="text-muted">Your note: “{o.notes}”</p>}
             </li>
           ))}
         </ul>
       )}
       {scope === 'past' && past.hasNextPage && (
-        <div className="mt-4 text-center">
+        <div className="mt-6 flex justify-center">
           <Button variant="secondary" loading={past.isFetchingNextPage} onClick={() => past.fetchNextPage()}>
             Show older orders
           </Button>
@@ -143,9 +145,9 @@ function CancelModal({ order, onClose }: { order: Order; onClose: () => void }) 
   return (
     <Modal title={`Cancel ${order.number}?`} onClose={onClose}>
       <div className="space-y-4">
-        <p className="text-sm text-slate-600">You can cancel until the kitchen accepts the order. {formatMoney(order.total)} will not be charged.</p>
+        <p className="text-muted">You can cancel until the kitchen accepts the order. Nothing is charged: you pay on delivery.</p>
         <TextAreaField label="Reason (optional)" rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} error={error ?? undefined} />
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-3">
           <Button variant="secondary" onClick={onClose} disabled={cancel.isPending}>
             Keep order
           </Button>

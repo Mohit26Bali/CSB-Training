@@ -6,6 +6,8 @@ import { Layout } from './components/Layout'
 import { BoardPage } from './pages/admin/BoardPage'
 import { MenuAdminPage } from './pages/admin/MenuAdminPage'
 import { SalesPage } from './pages/admin/SalesPage'
+import { CartPage } from './pages/customer/CartPage'
+import { CheckoutPage } from './pages/customer/CheckoutPage'
 import { MenuPage } from './pages/customer/MenuPage'
 import { OrdersPage } from './pages/customer/OrdersPage'
 import { LoginPage } from './pages/LoginPage'
@@ -18,13 +20,13 @@ function Home() {
 
 function NotFound() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-2 px-4 text-center">
-      <p className="text-5xl font-semibold text-slate-300">404</p>
-      <p className="text-slate-600">That page doesn’t exist.</p>
-      <Link to="/" className="font-medium text-brand-700 hover:underline">
-        Go home
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-3 px-4 text-center">
+      <p className="font-display text-6xl font-medium text-muted">404</p>
+      <h1 className="text-xl font-semibold">That page doesn’t exist</h1>
+      <Link to="/" className="btn btn-secondary">
+        Go to the start
       </Link>
-    </div>
+    </main>
   )
 }
 
@@ -39,6 +41,8 @@ export default function App() {
         <Route element={<RequireRole role="CUSTOMER" />}>
           <Route element={<Layout />}>
             <Route path="/menu" element={<MenuPage />} />
+            <Route path="/cart" element={<CartPage />} />
+            <Route path="/checkout" element={<CheckoutPage />} />
             <Route path="/orders" element={<OrdersPage />} />
           </Route>
         </Route>

@@ -4,53 +4,74 @@ import { ApiError, errorMessage } from '../../api/client'
 import { adminApi, PAGE_SIZE } from '../../api/endpoints'
 import type { Order, OrderStatus } from '../../api/types'
 import { useToast } from '../../components/Toast'
-import { useDebounced } from '../../hooks'
-import { Button, EmptyState, ErrorState, Field, formatDate, formatMoney, LoadingState, Modal, PageHeader, StatusBadge, TextAreaField } from '../../components/ui'
+import { Button, EmptyState, ErrorState, Field, LoadingState, Modal, Segmented, StatusBadge, TextAreaField } from '../../components/ui'
+import { config } from '../../config'
+import { ageLabel, ageTone, formatDate, formatMoney, minutesSince, type AgeTone } from '../../format'
+import { useDebounced, useNow } from '../../hooks'
 
-const columns: { status: OrderStatus; title: string; action: string }[] = [
-  { status: 'PLACED', title: 'New', action: 'Accept' },
-  { status: 'ACCEPTED', title: 'Accepted', action: 'Start preparing' },
-  { status: 'PREPARING', title: 'Preparing', action: 'Mark ready' },
-  { status: 'READY', title: 'Ready', action: 'Delivered' },
+const columns: { status: OrderStatus; title: string; action: string; color: string }[] = [
+  { status: 'PLACED', title: 'New', action: 'Accept order', color: 'var(--new)' },
+  { status: 'ACCEPTED', title: 'Accepted', action: 'Start preparing', color: 'var(--accepted)' },
+  { status: 'PREPARING', title: 'Preparing', action: 'Mark ready', color: 'var(--preparing)' },
+  { status: 'READY', title: 'Ready', action: 'Mark delivered', color: 'var(--ready)' },
 ]
 
-const tabs = [
-  { key: 'live', label: 'Live board' },
-  { key: 'DELIVERED', label: 'Delivered' },
-  { key: 'CANCELLED', label: 'Cancelled' },
-] as const
+type View = 'live' | 'DELIVERED' | 'CANCELLED'
 
-function minutesAgo(iso: string): string {
-  const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000))
-  return m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`
+const views: { value: View; label: string }[] = [
+  { value: 'live', label: 'Live board' },
+  { value: 'DELIVERED', label: 'Delivered' },
+  { value: 'CANCELLED', label: 'Cancelled' },
+]
+
+const quickReasons = ['Out of stock', 'Kitchen is closing', 'Cannot deliver to that address']
+
+const toneClass: Record<AgeTone, string> = {
+  ok: 'text-muted',
+  warn: 'bg-[var(--preparing-soft)] px-2 py-0.5 text-[var(--preparing)]',
+  late: 'bg-bad-soft px-2 py-0.5 text-bad',
+}
+
+/** How long the order has been open. Colour is only a hint: the words say it too. */
+function Age({ order, now }: { order: Order; now: number }) {
+  const minutes = minutesSince(order.createdAt, now)
+  const tone = ageTone(minutes, config.kitchen.warnAfterMinutes, config.kitchen.lateAfterMinutes)
+  return (
+    <span className={`whitespace-nowrap text-[0.8125rem] font-medium ${toneClass[tone]}`} title={`Placed ${formatDate(order.createdAt)}`}>
+      {ageLabel(minutes)}
+      {tone === 'late' ? ' · late' : tone === 'warn' ? ' · waiting' : ''}
+    </span>
+  )
 }
 
 export function BoardPage() {
   const toast = useToast()
   const queryClient = useQueryClient()
-  const [tab, setTab] = useState<'live' | 'DELIVERED' | 'CANCELLED'>('live')
+  const [view, setView] = useState<View>('live')
   const [search, setSearch] = useState('')
   const q = useDebounced(search)
   const [cancelling, setCancelling] = useState<Order | null>(null)
+  const now = useNow()
+
   // The live board asks the server for open orders only (a few dozen at most), so each refresh stays small however many orders were ever placed.
   const live = useQuery({
     queryKey: ['admin', 'orders', 'live', q],
     queryFn: () => adminApi.orders({ scope: 'open', search: q }),
     placeholderData: (previous) => previous,
     refetchInterval: 10_000,
-    enabled: tab === 'live',
+    enabled: view === 'live',
   })
   // Delivered and cancelled orders are history: a page at a time, on request.
   const history = useInfiniteQuery({
-    queryKey: ['admin', 'orders', 'history', tab, q],
-    queryFn: ({ pageParam }) => adminApi.orders({ status: tab === 'live' ? undefined : tab, search: q, page: pageParam, size: PAGE_SIZE }),
+    queryKey: ['admin', 'orders', 'history', view, q],
+    queryFn: ({ pageParam }) => adminApi.orders({ status: view === 'live' ? undefined : view, search: q, page: pageParam, size: PAGE_SIZE }),
     initialPageParam: 0,
     getNextPageParam: (last, pages) => (last.length === PAGE_SIZE ? pages.length : undefined),
     placeholderData: (previous) => previous,
-    enabled: tab !== 'live',
+    enabled: view !== 'live',
   })
-  const list = tab === 'live' ? live : history
-  const orders = (tab === 'live' ? live.data : history.data?.pages.flat()) ?? []
+  const list = view === 'live' ? live : history
+  const orders = (view === 'live' ? live.data : history.data?.pages.flat()) ?? []
 
   const advance = useMutation({
     mutationFn: (o: Order) => adminApi.setStatus(o.id, o.nextStatus as OrderStatus),
@@ -66,60 +87,57 @@ export function BoardPage() {
 
   return (
     <>
-      <PageHeader title="Orders" subtitle="Move each order one step at a time. The board refreshes every few seconds." />
-      <div className="mb-4 flex flex-wrap items-end gap-3">
-        <div role="tablist" aria-label="Board or history" className="flex gap-1">
-          {tabs.map((t) => (
-            <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)} className={`rounded-lg px-3 py-1.5 text-sm font-medium ${tab === t.key ? 'bg-brand-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
-              {t.label}
-            </button>
-          ))}
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+        <div>
+          <h1 className="font-display text-3xl font-medium tracking-tight sm:text-4xl">Orders</h1>
+          <p className="text-muted">Move each order one step at a time. The board refreshes every few seconds.</p>
         </div>
-        <div className="ml-auto w-60">
-          <Field label="Search" placeholder="FD-1042, customer, phone…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <div className="w-full max-w-xs">
+          <Field label="Find an order" type="search" placeholder="FD-1042, customer or phone" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
       </div>
+      <Segmented label="Board or history" value={view} options={views} onChange={setView} className="mb-5 border-b border-line" />
 
       {list.isPending ? (
         <LoadingState />
       ) : list.isError ? (
         <ErrorState message={errorMessage(list.error)} onRetry={() => list.refetch()} />
-      ) : tab === 'live' ? (
+      ) : view === 'live' ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {columns.map((col) => {
             const inColumn = orders.filter((o) => o.status === col.status)
             return (
-              <section key={col.status} className="rounded-xl bg-slate-100/70 p-3">
-                <h2 className="mb-3 flex items-center justify-between px-1 text-sm font-semibold text-slate-800">
+              <section key={col.status} aria-labelledby={`col-${col.status}`} className="min-w-0 bg-sunken p-3" style={{ borderTop: `3px solid ${col.color}` }}>
+                <h2 id={`col-${col.status}`} className="mb-3 flex items-center justify-between px-1 font-semibold">
                   {col.title}
-                  <span className="rounded-full bg-white px-2 py-0.5 text-xs text-slate-600">{inColumn.length}</span>
+                  <span className="min-w-7 bg-surface px-2 py-0.5 text-center text-sm font-semibold">{inColumn.length}</span>
                 </h2>
                 <ul className="space-y-3">
-                  {inColumn.length === 0 && <li className="px-1 py-4 text-center text-xs text-slate-400">Nothing here</li>}
+                  {inColumn.length === 0 && <li className="px-1 py-6 text-center text-muted">Nothing here</li>}
                   {inColumn.map((o) => (
-                    <li key={o.id} className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm">
+                    <li key={o.id} className="card p-4">
                       <div className="flex items-start justify-between gap-2">
-                        <p className="font-semibold text-slate-900">{o.number}</p>
-                        <span className="text-xs text-slate-500">{minutesAgo(o.createdAt)}</span>
+                        <p className="text-lg font-semibold">{o.number}</p>
+                        <Age order={o} now={now} />
                       </div>
-                      <p className="text-sm text-slate-700">{o.customerName}</p>
-                      <ul className="my-2 space-y-0.5 text-xs text-slate-700">
+                      <p className="text-ink">{o.customerName}</p>
+                      <ul className="my-3 space-y-0.5">
                         {o.lines.map((l) => (
                           <li key={l.menuItemId}>
                             <span className="font-semibold">{l.quantity} ×</span> {l.name}
                           </li>
                         ))}
                       </ul>
-                      {o.notes && <p className="mb-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">“{o.notes}”</p>}
-                      <p className="mb-2 text-xs text-slate-500">
+                      {o.notes && <p className="mb-3 border-l-2 border-[var(--preparing)] bg-[var(--preparing-soft)] px-3 py-2 text-[var(--preparing)]">“{o.notes}”</p>}
+                      <p className="mb-3 text-muted">
                         {formatMoney(o.total)} · {o.phone}
                       </p>
                       <div className="flex gap-2">
-                        <Button small className="flex-1" loading={advance.isPending && advance.variables?.id === o.id} onClick={() => advance.mutate(o)}>
+                        <Button compact className="flex-1" loading={advance.isPending && advance.variables?.id === o.id} onClick={() => advance.mutate(o)} aria-label={`${col.action}: ${o.number}`}>
                           {col.action}
                         </Button>
                         {col.status !== 'READY' && (
-                          <Button small variant="secondary" onClick={() => setCancelling(o)}>
+                          <Button compact variant="secondary" onClick={() => setCancelling(o)} aria-label={`Reject ${o.number}`}>
                             Reject
                           </Button>
                         )}
@@ -132,23 +150,23 @@ export function BoardPage() {
           })}
         </div>
       ) : orders.length === 0 ? (
-        <EmptyState title={tab === 'DELIVERED' ? 'Nothing delivered yet' : 'No cancelled orders'} />
+        <EmptyState title={view === 'DELIVERED' ? 'Nothing delivered yet' : 'No cancelled orders'} />
       ) : (
-        <ul className="space-y-3">
+        <ul className="card divide-y divide-line">
           {orders.map((o) => (
-            <li key={o.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <li key={o.id} className="p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="font-semibold text-slate-900">
+                <p className="flex flex-wrap items-center gap-3 font-semibold">
                   {o.number} <StatusBadge status={o.status} />
                 </p>
-                <p className="text-sm font-medium text-slate-900">{formatMoney(o.total)}</p>
+                <p className="font-semibold">{formatMoney(o.total)}</p>
               </div>
-              <p className="text-sm text-slate-600">
-                {o.customerName} · {formatDate(o.createdAt)} · {o.itemCount} item{o.itemCount === 1 ? '' : 's'}
+              <p className="text-muted">
+                {o.customerName} · {formatDate(o.createdAt)} · {o.itemCount} {o.itemCount === 1 ? 'item' : 'items'}
               </p>
-              <p className="text-xs text-slate-500">{o.lines.map((l) => `${l.quantity} × ${l.name}`).join(', ')}</p>
+              <p className="text-muted">{o.lines.map((l) => `${l.quantity} × ${l.name}`).join(', ')}</p>
               {o.status === 'CANCELLED' && (
-                <p className="mt-1 text-sm text-rose-700">
+                <p className="mt-1 font-medium text-bad">
                   Cancelled by {o.cancelledBy === o.customerUsername ? 'the customer' : o.cancelledBy}
                   {o.cancelReason && `: ${o.cancelReason}`}
                 </p>
@@ -157,8 +175,8 @@ export function BoardPage() {
           ))}
         </ul>
       )}
-      {tab !== 'live' && history.hasNextPage && (
-        <div className="mt-4 text-center">
+      {view !== 'live' && history.hasNextPage && (
+        <div className="mt-6 flex justify-center">
           <Button variant="secondary" loading={history.isFetchingNextPage} onClick={() => history.fetchNextPage()}>
             Show older orders
           </Button>
@@ -191,11 +209,18 @@ function RejectModal({ order, onClose }: { order: Order; onClose: () => void }) 
   return (
     <Modal title={`Reject ${order.number}?`} onClose={onClose}>
       <div className="space-y-4">
-        <p className="text-sm text-slate-600">
-          {order.customerName} will see your reason. {order.lines.length} dish{order.lines.length === 1 ? '' : 'es'}, {formatMoney(order.total)}.
+        <p className="text-muted">
+          {order.customerName} will see your reason. {order.lines.length} {order.lines.length === 1 ? 'dish' : 'dishes'}, {formatMoney(order.total)}.
         </p>
-        <TextAreaField label="Reason" rows={2} maxLength={300} placeholder="Out of paneer, closing early…" value={reason} onChange={(e) => setReason(e.target.value)} error={error ?? undefined} />
-        <div className="flex justify-end gap-2">
+        <TextAreaField label="Reason for the customer" rows={2} maxLength={300} placeholder="Out of paneer, closing early" value={reason} onChange={(e) => setReason(e.target.value)} error={error ?? undefined} />
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Common reasons">
+          {quickReasons.map((r) => (
+            <button key={r} type="button" onClick={() => setReason(r)} className="min-h-11 border border-line-strong bg-surface px-3 text-[0.9375rem] hover:bg-sunken" style={{ borderRadius: 'var(--r-ctl)' }}>
+              {r}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap justify-end gap-3">
           <Button variant="secondary" onClick={onClose} disabled={reject.isPending}>
             Keep order
           </Button>

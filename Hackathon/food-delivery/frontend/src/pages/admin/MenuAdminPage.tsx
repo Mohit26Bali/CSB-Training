@@ -5,8 +5,9 @@ import { adminApi, customerApi } from '../../api/endpoints'
 import type { MenuInput, MenuItem } from '../../api/types'
 import { DishPhoto, VegMark } from '../../components/DishPhoto'
 import { useToast } from '../../components/Toast'
+import { Button, EmptyState, ErrorState, Field, LoadingState, Modal, PageHeader, SelectField, StatusBadge, Switch, TextAreaField } from '../../components/ui'
+import { formatMoney, statusLabel } from '../../format'
 import { useDebounced } from '../../hooks'
-import { Button, EmptyState, ErrorState, Field, formatMoney, LoadingState, Modal, PageHeader, SelectField, StatusBadge, statusLabel, TextAreaField } from '../../components/ui'
 
 export function MenuAdminPage() {
   const toast = useToast()
@@ -30,22 +31,27 @@ export function MenuAdminPage() {
 
   return (
     <>
-      <PageHeader title="Menu" subtitle="Switch a dish off when it sells out. Customers can only order dishes that are on." actions={<Button onClick={() => setEditing('new')}>New dish</Button>} />
-      <div className="mb-4 flex flex-wrap items-end gap-3">
-        <div className="w-56">
-          <Field label="Search" placeholder="Dish name…" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <PageHeader
+        title="Menu"
+        subtitle="Switch a dish off when it sells out. Customers can only order dishes that are on."
+        actions={<Button onClick={() => setEditing('new')}>Add a dish</Button>}
+      />
+      <div className="mb-5 flex flex-wrap items-end gap-4">
+        <div className="w-full max-w-xs">
+          <Field label="Find a dish" type="search" placeholder="Dish name" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-        <div className="w-52">
+        <div className="w-full max-w-[14rem]">
           <SelectField label="Category" value={category} onChange={(e) => setCategory(e.target.value)}>
-            <option value="">All</option>
+            <option value="">All categories</option>
             {(categories.data ?? []).map((c) => (
               <option key={c} value={c}>
-                {statusLabel(c).replace(' and ', ' & ')}
+                {statusLabel(c)}
               </option>
             ))}
           </SelectField>
         </div>
       </div>
+
       {list.isPending ? (
         <LoadingState />
       ) : list.isError ? (
@@ -53,34 +59,61 @@ export function MenuAdminPage() {
       ) : list.data.length === 0 ? (
         <EmptyState title="No dish found" action={<Button onClick={() => setEditing('new')}>Add a dish</Button>} />
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {list.data.map((m) => (
-            <li key={m.id} className={`flex overflow-hidden rounded-xl border bg-white shadow-sm ${m.active ? 'border-slate-200' : 'border-amber-300'}`}>
-              <DishPhoto imageKey={m.imageKey} category={m.category} className={`w-24 shrink-0 ${m.active ? '' : 'grayscale'}`} />
-              <div className="min-w-0 flex-1 space-y-1 p-3">
-                <div className="flex items-start justify-between gap-2">
-                  <h2 className="flex items-center gap-1.5 truncate font-semibold text-slate-900">
-                    <VegMark vegetarian={m.vegetarian} />
-                    <span className="truncate">{m.name}</span>
-                  </h2>
-                  <span className="text-sm font-semibold text-slate-900">{formatMoney(m.price)}</span>
-                </div>
-                <p className="text-xs text-slate-500">{statusLabel(m.category).replace(' and ', ' & ')}</p>
-                <div className="flex items-center justify-between pt-1">
-                  <StatusBadge status={m.active ? 'ACTIVE' : 'CLOSED'} />
-                  <div className="flex gap-1.5">
-                    <Button small variant="secondary" loading={toggle.isPending && toggle.variables?.id === m.id} onClick={() => toggle.mutate(m)}>
-                      {m.active ? 'Sold out' : 'Back on'}
-                    </Button>
-                    <Button small variant="secondary" onClick={() => setEditing(m)}>
+        <div className="card relative overflow-x-auto">
+          <table className="w-full min-w-[40rem] border-collapse text-left">
+            <caption className="sr-only">Every dish, with its category, price and whether it is on the menu</caption>
+            <thead>
+              <tr className="border-b border-line text-[0.8125rem] font-medium text-muted">
+                <th scope="col" className="w-20 p-3 font-medium">
+                  <span className="sr-only">Photo</span>
+                </th>
+                <th scope="col" className="p-3 font-medium">
+                  Dish
+                </th>
+                <th scope="col" className="p-3 font-medium">
+                  Category
+                </th>
+                <th scope="col" className="p-3 text-right font-medium">
+                  Price
+                </th>
+                <th scope="col" className="p-3 font-medium">
+                  On the menu
+                </th>
+                <th scope="col" className="p-3 text-right font-medium">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {list.data.map((m) => (
+                <tr key={m.id} className={m.active ? '' : 'bg-sunken'}>
+                  <td className="p-3">
+                    <DishPhoto imageKey={m.imageKey} category={m.category} className={`size-14 ${m.active ? '' : 'grayscale'}`} />
+                  </td>
+                  <th scope="row" className="p-3 font-semibold">
+                    <span className="flex items-center gap-2">
+                      <VegMark vegetarian={m.vegetarian} />
+                      {m.name}
+                    </span>
+                  </th>
+                  <td className="p-3 text-muted">{statusLabel(m.category)}</td>
+                  <td className="p-3 text-right font-semibold">{formatMoney(m.price)}</td>
+                  <td className="p-3">
+                    <span className="flex items-center gap-1">
+                      <Switch checked={m.active} onChange={() => toggle.mutate(m)} disabled={toggle.isPending && toggle.variables?.id === m.id} label={`${m.name} is on the menu`} />
+                      <StatusBadge status={m.active ? 'ACTIVE' : 'CLOSED'} label={m.active ? 'On' : 'Sold out'} />
+                    </span>
+                  </td>
+                  <td className="p-3 text-right">
+                    <Button variant="secondary" compact onClick={() => setEditing(m)} aria-label={`Edit ${m.name}`}>
                       Edit
                     </Button>
-                  </div>
-                </div>
-              </div>
-            </li>
-          ))}
-        </ul>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {editing && <DishModal dish={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
     </>
@@ -129,37 +162,37 @@ function DishModal({ dish, onClose }: { dish: MenuItem | null; onClose: () => vo
   }
 
   return (
-    <Modal title={dish ? `Edit ${dish.name}` : 'New dish'} onClose={onClose}>
+    <Modal title={dish ? `Edit ${dish.name}` : 'Add a dish'} onClose={onClose}>
       <form onSubmit={submit} noValidate className="space-y-4">
         {formError && (
-          <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+          <p role="alert" className="border border-bad bg-bad-soft p-3 font-medium text-bad">
             {formError}
           </p>
         )}
         <Field label="Name" maxLength={60} value={form.name} onChange={set('name')} error={fieldErrors.name} />
         <TextAreaField label="Description" rows={2} maxLength={300} value={form.description} onChange={set('description')} error={fieldErrors.description} />
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid gap-4 sm:grid-cols-2">
           <SelectField label="Category" value={form.category} onChange={set('category')} error={fieldErrors.category}>
-            <option value="">Choose…</option>
+            <option value="">Choose a category</option>
             {(categories.data ?? []).map((c) => (
               <option key={c} value={c}>
-                {statusLabel(c).replace(' and ', ' & ')}
+                {statusLabel(c)}
               </option>
             ))}
           </SelectField>
-          <Field label="Price (₹)" type="number" min={10} value={form.price} onChange={set('price')} error={fieldErrors.price} />
+          <Field label="Price (₹)" type="number" inputMode="decimal" min={10} value={form.price} onChange={set('price')} error={fieldErrors.price} />
         </div>
-        <div className="flex flex-wrap gap-6 text-sm text-slate-700">
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={form.vegetarian} onChange={(e) => setForm((f) => ({ ...f, vegetarian: e.target.checked }))} />
+        <div className="flex flex-wrap gap-x-8 gap-y-1">
+          <label className="flex min-h-11 items-center gap-2.5">
+            <input type="checkbox" className="size-5 accent-[var(--accent)]" checked={form.vegetarian} onChange={(e) => setForm((f) => ({ ...f, vegetarian: e.target.checked }))} />
             Vegetarian
           </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={form.active} onChange={(e) => setForm((f) => ({ ...f, active: e.target.checked }))} />
+          <label className="flex min-h-11 items-center gap-2.5">
+            <input type="checkbox" className="size-5 accent-[var(--accent)]" checked={form.active} onChange={(e) => setForm((f) => ({ ...f, active: e.target.checked }))} />
             On the menu
           </label>
         </div>
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="flex flex-wrap justify-end gap-3 pt-2">
           <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
             Cancel
           </Button>
