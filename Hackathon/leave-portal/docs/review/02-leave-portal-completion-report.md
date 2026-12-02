@@ -64,6 +64,14 @@ Date: 2026-12-02. Commits (local): `eba03ce` Phases 0 and 1 (backend), then the 
 * Selecting several requests approves them one by one. Requests selected together are not compared with each other for "who else is away".
 * **Deleted:** `public/banner/*.jpg` and `src/look.ts`. The front end is detached from `tools/apply_look.py`.
 
-## 5. What Phase 3 needs
+## 5. Decision: Phases 3 and 4 skipped
 
-Q2 (who may create accounts) and Q6 (teams and who approves whom) shape most of the rest.
+On 2026-12-02 the owner closed the project after Phases 0 to 2. Phase 3 (accounts and an HR role, per-type date rules, holidays,
+allowances, teams and approvers, unanswered requests, shortening leave, notifications, privacy of reasons) and Phase 4 (migrations,
+cookie sign-in, Docker and automated builds, registration rate limit) were **not** built. They are listed as known limitations in the README.
+
+Still the owner's to do: check the two new columns (`cancelled_by`, `cancelled_at`) on an existing MySQL database, and push.
+
+## 6. If the work is picked up again
+
+Start with who may create accounts (Q2) and whether there are teams with named approvers (Q6); most other answers depend on those two.

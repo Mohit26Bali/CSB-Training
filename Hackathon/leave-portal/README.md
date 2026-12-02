@@ -155,11 +155,22 @@ and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `
 
 ## Known limitations
 
+The project is closed after Phases 0 to 2 of the review in `docs/review`. Phases 3 and 4 were **skipped** (decided 2026-12-02), so these remain.
+
+**Features that would need business decisions (Phase 3):**
+
+- Anyone who can reach the sign-up page gets an employee account with a full allowance. There is no HR or admin role.
+- Leave can be requested from last year to next year, past dates included; there are no per-type rules.
 - Public holidays and half-days are not modelled.
+- Allowances are fixed in code: no pro-rata, carry-over or manual adjustments. Unpaid leave has no cap.
+- No teams or reporting lines: any manager can decide anyone else's leave, and nothing limits how many people are away at once.
+- A request nobody answers stays pending after its dates pass; approved leave that has started cannot be cancelled or shortened.
+- No notifications. The reason text, which may include health details, is visible to every manager and kept indefinitely.
 - Leave cannot span two calendar years: submit two requests.
-- Anyone who can reach the sign-up page gets an employee account with a full allowance. Allowances are fixed in code: no pro-rata, carry-over or adjustments.
-- No teams: any manager can decide anyone else’s leave, and nothing limits how many people are away at once.
-- A request nobody answers stays pending after its dates pass; started leave cannot be shortened.
-- No notifications. Tables are managed by Hibernate (`ddl-auto=update`); there are no migrations.
-- Login throttling is in memory, so it resets on restart.
+
+**Quality work not done (Phase 4):**
+
+- Tables are managed by Hibernate (`ddl-auto=update`); there are no migrations, and the indexes and new columns have only been exercised on H2.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.
+- Login throttling is in memory, so it resets on restart; registration has no rate limit.
+- No Docker setup and no automated builds.
