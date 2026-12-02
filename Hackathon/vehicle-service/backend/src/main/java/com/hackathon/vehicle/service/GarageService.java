@@ -3,6 +3,7 @@ package com.hackathon.vehicle.service;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
@@ -15,6 +16,8 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -59,6 +62,8 @@ public class GarageService {
 
     static final int DEFAULT_BAYS = 5;
     static final int MAX_DAYS_AHEAD = 90;
+    private static final int DEFAULT_PAGE_SIZE = 20;
+    private static final int MAX_PAGE_SIZE = 100;
     private static final Set<BookingStatus> LIVE = EnumSet.of(BookingStatus.BOOKED, BookingStatus.IN_SERVICE);
 
     private final VehicleRepository vehicles;
@@ -82,6 +87,10 @@ public class GarageService {
     @Transactional
     public VehicleResponse registerVehicle(String username, VehicleBody body) {
         User owner = user(username);
+        int latest = LocalDate.now().getYear() + 1;
+        if (body.year() > latest) {
+            throw new FieldValidationException("year", "Year cannot be later than " + latest);
+        }
         String number = normalize(body.number());
         if (vehicles.existsByNumber(number)) {
             throw new FieldValidationException("number", "A vehicle with number " + number + " is already registered");
@@ -163,10 +172,11 @@ public class GarageService {
     }
 
     private List<DayLoad> load(LocalDate start, int count, int bays) {
-        List<ServiceBooking> live = bookings.findLiveBetween(LIVE, start, start.plusDays(count - 1L));
+        LocalDate today = LocalDate.now();
+        List<ServiceBooking> live = occupying(start, start.plusDays(count - 1L), today);
         return IntStream.range(0, count).mapToObj(i -> {
             LocalDate day = start.plusDays(i);
-            int booked = (int) live.stream().filter(b -> b.covers(day)).count();
+            int booked = (int) live.stream().filter(b -> b.occupies(day, today)).count();
             return new DayLoad(day, booked, bays, Math.max(0, bays - booked));
         }).toList();
     }
@@ -195,13 +205,13 @@ public class GarageService {
             throw new BusinessRuleException("That service is not offered at the moment");
         }
         LocalDate end = date.plusDays(type.getDurationDays() - 1L);
-        List<ServiceBooking> clash = bookings.findLiveBetween(LIVE, date, end);
+        List<ServiceBooking> clash = occupying(date, end, today);
         if (clash.stream().anyMatch(b -> b.getVehicle().getId().equals(vehicle.getId()))) {
             throw new ConflictException(vehicle.getNumber() + " already has a service booked that overlaps these dates");
         }
         for (LocalDate day = date; !day.isAfter(end); day = day.plusDays(1)) {
             LocalDate d = day;
-            if (clash.stream().filter(b -> b.covers(d)).count() >= center.getBays()) {
+            if (clash.stream().filter(b -> b.occupies(d, today)).count() >= center.getBays()) {
                 throw new ConflictException("The service center is fully booked on " + d + ". Please choose another date");
             }
         }
@@ -209,29 +219,35 @@ public class GarageService {
         return BookingResponse.of(saved, today);
     }
 
-    /** Own bookings. scope: upcoming (booked or in service, not yet over), previous (everything else) or all. */
+    /** Own bookings. scope: upcoming (in service, or booked and not yet over), previous (everything else) or all. */
     @PreAuthorize("hasRole('CUSTOMER')")
     @Transactional(readOnly = true)
     public List<BookingResponse> mine(String username, String scope) {
+        return mine(username, scope, null, null);
+    }
+
+    /** page and size are optional and need scope upcoming or previous; without them every match is returned. */
+    @PreAuthorize("hasRole('CUSTOMER')")
+    @Transactional(readOnly = true)
+    public List<BookingResponse> mine(String username, String scope, Integer page, Integer size) {
         LocalDate today = LocalDate.now();
         String wanted = scope == null || scope.isBlank() ? "all" : scope.toLowerCase(Locale.ROOT);
         if (!Set.of("all", "upcoming", "previous").contains(wanted)) {
             throw new FieldValidationException("scope", "Scope must be upcoming, previous or all");
         }
-        List<ServiceBooking> own = bookings.findByCustomerOrderByStartDateDesc(user(username));
-        Comparator<ServiceBooking> soonest = Comparator.comparing(ServiceBooking::getStartDate);
-        Stream<ServiceBooking> upcoming = own.stream().filter(b -> upcoming(b, today)).sorted(soonest);
-        Stream<ServiceBooking> previous = own.stream().filter(b -> !upcoming(b, today));
-        Stream<ServiceBooking> chosen = switch (wanted) {
-            case "upcoming" -> upcoming;
-            case "previous" -> previous;
-            default -> Stream.concat(upcoming, previous);
-        };
-        return chosen.map(b -> BookingResponse.of(b, today)).toList();
-    }
-
-    private static boolean upcoming(ServiceBooking b, LocalDate today) {
-        return LIVE.contains(b.getStatus()) && !b.getEndDate().isBefore(today);
+        Pageable paging = pageOf(page, size);
+        if (wanted.equals("all") && paging.isPaged()) {
+            throw new FieldValidationException("scope", "Paging needs scope upcoming or previous");
+        }
+        User customer = user(username);
+        List<Long> ids = new ArrayList<>();
+        if (!wanted.equals("previous")) {
+            ids.addAll(bookings.upcomingIds(customer, today, paging));
+        }
+        if (!wanted.equals("upcoming")) {
+            ids.addAll(bookings.previousIds(customer, today, paging));
+        }
+        return responses(ids, today);
     }
 
     @PreAuthorize("hasRole('CUSTOMER')")
@@ -253,25 +269,27 @@ public class GarageService {
     @PreAuthorize("hasRole('SERVICE_ADMIN')")
     @Transactional(readOnly = true)
     public List<BookingResponse> allBookings(BookingStatus status, LocalDate date, String search) {
-        LocalDate today = LocalDate.now();
-        String q = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
-        return bookings.findAllByOrderByStartDateAsc().stream()
-                .filter(b -> status == null || b.getStatus() == status)
-                .filter(b -> date == null || b.covers(date))
-                .filter(b -> q.isEmpty() || Stream.of(b.getVehicle().getNumber(), b.getVehicle().getMake(), b.getVehicle().getModel(),
-                        b.getCustomer().getFullname(), b.getCustomer().getUsername(), b.getServiceType().getName(), "vs-" + (5000 + b.getId()))
-                        .anyMatch(s -> s.toLowerCase(Locale.ROOT).contains(q)))
-                .sorted(Comparator.comparing((ServiceBooking b) -> rank(b.getStatus())).thenComparing(ServiceBooking::getStartDate))
-                .map(b -> BookingResponse.of(b, today)).toList();
+        return allBookings(status, date, search, null, null, null);
     }
 
-    private static int rank(BookingStatus s) {
-        return switch (s) {
-            case IN_SERVICE -> 0;
-            case BOOKED -> 1;
-            case COMPLETED -> 2;
-            case CANCELLED -> 3;
-        };
+    /**
+     * The schedule. view: today (in service, arriving today or overdue), upcoming, history or all (default). In service comes
+     * first, then by date; history is latest first. Without page and size every match is returned.
+     */
+    @PreAuthorize("hasRole('SERVICE_ADMIN')")
+    @Transactional(readOnly = true)
+    public List<BookingResponse> allBookings(BookingStatus status, LocalDate date, String search, String view, Integer page, Integer size) {
+        LocalDate today = LocalDate.now();
+        String wanted = view == null || view.isBlank() ? "ALL" : view.trim().toUpperCase(Locale.ROOT);
+        if (!Set.of("ALL", "TODAY", "UPCOMING", "HISTORY").contains(wanted)) {
+            throw new FieldValidationException("view", "View must be today, upcoming, history or all");
+        }
+        String term = likeTerm(search == null ? null : search.trim());
+        Pageable paging = pageOf(page, size);
+        List<Long> ids = wanted.equals("HISTORY")
+                ? bookings.scheduleIdsLatestFirst(status, date, term, wanted, today, paging)
+                : bookings.scheduleIds(status, date, term, wanted, today, paging);
+        return responses(ids, today);
     }
 
     @PreAuthorize("hasRole('SERVICE_ADMIN')")
@@ -319,11 +337,17 @@ public class GarageService {
     @PreAuthorize("hasRole('SERVICE_ADMIN')")
     @Transactional(readOnly = true)
     public List<VehicleResponse> searchVehicles(String search) {
-        String q = search == null ? "" : search.trim().toLowerCase(Locale.ROOT).replace(" ", "").replace("-", "");
-        return describe(vehicles.findAllByOrderByNumberAsc().stream()
-                .filter(v -> q.isEmpty() || Stream.of(v.getNumber(), v.getMake(), v.getModel(), v.getOwner().getFullname(), v.getOwner().getUsername())
-                        .anyMatch(s -> s.toLowerCase(Locale.ROOT).replace(" ", "").contains(q)))
-                .toList());
+        return searchVehicles(search, null, null);
+    }
+
+    @PreAuthorize("hasRole('SERVICE_ADMIN')")
+    @Transactional(readOnly = true)
+    public List<VehicleResponse> searchVehicles(String search, Integer page, Integer size) {
+        String term = likeTerm(search == null ? null : search.replace(" ", "").replace("-", ""));
+        List<Long> ids = vehicles.searchIds(term, pageOf(page, size));
+        Map<Long, Vehicle> found = ids.isEmpty() ? Map.of()
+                : vehicles.findByIdIn(ids).stream().collect(Collectors.toMap(Vehicle::getId, v -> v));
+        return describe(ids.stream().map(found::get).toList());
     }
 
     @PreAuthorize("hasRole('SERVICE_ADMIN')")
@@ -352,6 +376,9 @@ public class GarageService {
         if (!type.getName().equalsIgnoreCase(name) && services.existsByNameIgnoreCase(name)) {
             throw new FieldValidationException("name", "A service called " + name + " already exists");
         }
+        if (!type.getName().equals(name)) {
+            bookings.keepName(type, type.getName());
+        }
         type.update(name, clean(body.description()), body.durationDays(), body.basePrice(), body.active() == null || body.active());
         return ServiceTypeResponse.of(type, null);
     }
@@ -367,9 +394,18 @@ public class GarageService {
     public int setBays(int bays) {
         Center center = lockCenter();
         LocalDate today = LocalDate.now();
-        int busiest = load(today, 60, bays).stream().mapToInt(DayLoad::booked).max().orElse(0);
-        if (bays < busiest) {
-            throw new FieldValidationException("bays", "Already " + busiest + " vehicles are booked on one day, so there must be at least that many bays");
+        if (bays < center.getBays()) {
+            // every day something is booked for, however far ahead
+            List<ServiceBooking> ahead = new ArrayList<>(bookings.findByStatusInAndEndDateGreaterThanEqual(LIVE, today));
+            ahead.addAll(bookings.findByStatusAndEndDateBefore(BookingStatus.IN_SERVICE, today));
+            LocalDate last = ahead.stream().map(ServiceBooking::getEndDate).max(Comparator.naturalOrder()).orElse(today);
+            for (LocalDate day = today; !day.isAfter(last.isBefore(today) ? today : last); day = day.plusDays(1)) {
+                LocalDate d = day;
+                long taken = ahead.stream().filter(b -> b.occupies(d, today)).count();
+                if (taken > bays) {
+                    throw new FieldValidationException("bays", "Already " + taken + " vehicles are booked on " + d + ", so there must be at least that many bays");
+                }
+            }
         }
         center.setBays(bays);
         return bays;
@@ -381,21 +417,19 @@ public class GarageService {
         LocalDate today = LocalDate.now();
         YearMonth month = YearMonth.from(today);
         int bays = bays();
-        List<ServiceBooking> all = bookings.findAllByOrderByStartDateAsc();
-        List<ServiceBooking> done = all.stream().filter(b -> b.getStatus() == BookingStatus.COMPLETED
-                && YearMonth.from(b.getCompletedAt()).equals(month)).toList();
+        List<ServiceBooking> done = bookings.findByStatusAndCompletedAtBetween(BookingStatus.COMPLETED,
+                month.atDay(1).atStartOfDay(), month.atEndOfMonth().atTime(23, 59, 59, 999_999_000));
         List<DayLoad> days = load(today, 14, bays);
-        Map<String, Long> byService = all.stream().filter(b -> b.getStatus() != BookingStatus.CANCELLED)
-                .collect(Collectors.groupingBy(b -> b.getServiceType().getName(), Collectors.counting()));
         return new ServiceDashboard(bays, days.get(0).booked(),
-                all.stream().filter(b -> b.getStatus() == BookingStatus.BOOKED && b.getStartDate().equals(today)).count(),
-                all.stream().filter(b -> b.getStatus() == BookingStatus.IN_SERVICE).count(),
-                all.stream().filter(b -> b.getStatus() == BookingStatus.BOOKED && !b.getStartDate().isBefore(today)).count(),
+                bookings.countByStatusAndStartDate(BookingStatus.BOOKED, today),
+                bookings.countByStatus(BookingStatus.IN_SERVICE),
+                bookings.countByStatusAndStartDateGreaterThanEqual(BookingStatus.BOOKED, today),
                 done.size(),
                 done.stream().map(ServiceBooking::getFinalCost).reduce(BigDecimal.ZERO, BigDecimal::add),
-                byService.entrySet().stream().sorted(Map.Entry.<String, Long>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
-                        .limit(5).map(e -> new ServiceCount(e.getKey(), e.getValue())).toList(),
-                days);
+                bookings.mostBooked(PageRequest.of(0, 5)),
+                days,
+                bookings.countByStatusAndEndDateBefore(BookingStatus.IN_SERVICE, today),
+                bookings.countByStatusAndStartDateBefore(BookingStatus.BOOKED, today));
     }
 
     // ---------- helpers ----------
@@ -409,6 +443,44 @@ public class GarageService {
             }
             return centers.lockCenter().orElseThrow();
         });
+    }
+
+    /** Live bookings that take a bay somewhere in [start, end], including late jobs that are still in the workshop today. */
+    private List<ServiceBooking> occupying(LocalDate start, LocalDate end, LocalDate today) {
+        List<ServiceBooking> found = new ArrayList<>(bookings.findLiveBetween(LIVE, start, end));
+        if (!today.isBefore(start) && !today.isAfter(end)) {
+            found.addAll(bookings.findByStatusAndEndDateBefore(BookingStatus.IN_SERVICE, today));
+        }
+        return found;
+    }
+
+    private List<BookingResponse> responses(List<Long> ids, LocalDate today) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, ServiceBooking> found = bookings.findByIdIn(ids).stream().collect(Collectors.toMap(ServiceBooking::getId, b -> b));
+        return ids.stream().map(id -> BookingResponse.of(found.get(id), today)).toList();
+    }
+
+    /** "50%_off" is searched as written, so the LIKE wildcards are escaped. */
+    private static String likeTerm(String search) {
+        if (search == null || search.isBlank()) {
+            return null;
+        }
+        return "%" + search.toLowerCase(Locale.ROOT).replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+    }
+
+    private static Pageable pageOf(Integer page, Integer size) {
+        if (page == null && size == null) {
+            return Pageable.unpaged();
+        }
+        if (page != null && page < 0) {
+            throw new FieldValidationException("page", "Page starts at 0");
+        }
+        if (size != null && (size < 1 || size > MAX_PAGE_SIZE)) {
+            throw new FieldValidationException("size", "Size must be between 1 and " + MAX_PAGE_SIZE);
+        }
+        return PageRequest.of(page == null ? 0 : page, size == null ? DEFAULT_PAGE_SIZE : size);
     }
 
     private int bays() {
@@ -452,7 +524,7 @@ public class GarageService {
     /** Adds the number of finished services and the next booked date to each vehicle. */
     private List<VehicleResponse> describe(List<Vehicle> list) {
         LocalDate today = LocalDate.now();
-        Map<Long, List<ServiceBooking>> byVehicle = list.isEmpty() ? Map.of() : bookings.findAllByOrderByStartDateAsc().stream()
+        Map<Long, List<ServiceBooking>> byVehicle = list.isEmpty() ? Map.of() : bookings.findByVehicleIn(list).stream()
                 .collect(Collectors.groupingBy(b -> b.getVehicle().getId()));
         Function<Vehicle, VehicleResponse> map = v -> {
             List<ServiceBooking> mine = byVehicle.getOrDefault(v.getId(), List.of());

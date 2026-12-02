@@ -12,7 +12,8 @@ import jakarta.validation.constraints.Size;
 public record VehicleBody(
         @NotBlank(message = "Vehicle number is required")
         @Size(max = 15, message = "Vehicle number must be at most 15 characters")
-        @Pattern(regexp = "^[A-Za-z]{2}[ -]?\\d{1,2}[ -]?[A-Za-z]{0,3}[ -]?\\d{4}$", message = "Use the format MH12AB1234")
+        @Pattern(regexp = "^(?:[A-Za-z]{2}[ -]?\\d{1,2}[ -]?[A-Za-z]{0,3}[ -]?\\d{4}|\\d{2}[ -]?[Bb][Hh][ -]?\\d{4}[ -]?[A-Za-z]{1,2})$",
+                message = "Use the format MH12AB1234")
         String number,
         @NotNull(message = "Vehicle type is required") VehicleType type,
         @NotBlank(message = "Make is required") @Size(max = 40, message = "Make must be at most 40 characters") String make,

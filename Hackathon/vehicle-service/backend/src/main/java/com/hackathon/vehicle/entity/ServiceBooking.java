@@ -37,6 +37,10 @@ public class ServiceBooking {
     @JoinColumn(name = "service_type_id", nullable = false)
     private ServiceType serviceType;
 
+    /** The name of the service when it was booked, so renaming the service does not rewrite this booking. Null on older rows until the service is next renamed. */
+    @Column(length = 60)
+    private String serviceName;
+
     @Column(nullable = false)
     private LocalDate startDate;
 
@@ -84,6 +88,7 @@ public class ServiceBooking {
         this.vehicle = vehicle;
         this.customer = customer;
         this.serviceType = serviceType;
+        this.serviceName = serviceType.getName();
         this.startDate = startDate;
         this.endDate = startDate.plusDays(serviceType.getDurationDays() - 1L);
         this.estimatedCost = estimatedCost;
@@ -131,6 +136,31 @@ public class ServiceBooking {
             this.cancelledBy = by;
             this.cancelReason = reason;
         }
+    }
+
+    public String serviceLabel() {
+        return serviceName != null ? serviceName : serviceType.getName();
+    }
+
+    /** The length agreed when booking, taken from the booking's own dates. */
+    public int bookedDays() {
+        return (int) (endDate.toEpochDay() - startDate.toEpochDay()) + 1;
+    }
+
+    /** Still in the workshop after its planned last day. */
+    public boolean isLate(LocalDate today) {
+        return status == BookingStatus.IN_SERVICE && endDate.isBefore(today);
+    }
+
+    /** Booked, but the service day has passed without the work starting. */
+    public boolean isMissed(LocalDate today) {
+        return status == BookingStatus.BOOKED && startDate.isBefore(today);
+    }
+
+    /** Whether this booking takes a bay on that day: its planned days, and for a late job every day up to today. */
+    public boolean occupies(LocalDate day, LocalDate today) {
+        LocalDate until = isLate(today) ? today : endDate;
+        return !startDate.isAfter(day) && !until.isBefore(day);
     }
 
     public boolean covers(LocalDate day) {

@@ -44,8 +44,9 @@ public class AdminController {
     @GetMapping("/bookings")
     public List<BookingResponse> bookings(@RequestParam(required = false) BookingStatus status,
                                           @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
-                                          @RequestParam(required = false) String search) {
-        return garage.allBookings(status, date, search);
+                                          @RequestParam(required = false) String search, @RequestParam(required = false) String view,
+                                          @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
+        return garage.allBookings(status, date, search, view, page, size);
     }
 
     @PutMapping("/bookings/{id}/start")
@@ -64,8 +65,9 @@ public class AdminController {
     }
 
     @GetMapping("/vehicles")
-    public List<VehicleResponse> vehicles(@RequestParam(required = false) String search) {
-        return garage.searchVehicles(search);
+    public List<VehicleResponse> vehicles(@RequestParam(required = false) String search, @RequestParam(required = false) Integer page,
+                                          @RequestParam(required = false) Integer size) {
+        return garage.searchVehicles(search, page, size);
     }
 
     @GetMapping("/vehicles/{id}/history")
