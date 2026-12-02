@@ -4,9 +4,10 @@ import { Link } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import { customerApi } from '../../api/endpoints'
 import { ProviderPhoto } from '../../components/ProviderPhoto'
-import { formatTime, longDay } from '../../dates'
-import { useDebounced } from '../../hooks'
 import { EmptyState, ErrorState, Field, LoadingState, PageHeader } from '../../components/ui'
+import { formatTime, longDay } from '../../dates'
+import { plural } from '../../format'
+import { useDebounced } from '../../hooks'
 
 export function ProvidersPage() {
   const [search, setSearch] = useState('')
@@ -16,8 +17,8 @@ export function ProvidersPage() {
   return (
     <>
       <PageHeader title="Find a provider" subtitle="Choose who you want to see, then pick an open time on their calendar." />
-      <div className="mb-4 max-w-md">
-        <Field label="Search" placeholder="Name, speciality or place…" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <div className="mb-6 max-w-md">
+        <Field label="Search" type="search" placeholder="Name, speciality or place" value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
       {list.isPending ? (
         <LoadingState />
@@ -29,26 +30,26 @@ export function ProvidersPage() {
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {list.data.map((p) => (
             <li key={p.id}>
-              <Link to={`/providers/${p.id}`} className="block h-full rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md">
+              <Link to={`/providers/${p.id}`} className="card flex h-full flex-col p-5 transition hover:-translate-y-0.5 hover:border-line-strong">
                 <div className="flex items-center gap-4">
-                  <ProviderPhoto id={p.id} name={p.name} title={p.title} className="size-16 text-lg" />
+                  <ProviderPhoto name={p.name} title={p.title} className="size-16 text-lg" />
                   <div className="min-w-0">
-                    <h2 className="truncate font-semibold text-slate-900">{p.name}</h2>
-                    <p className="text-sm font-medium text-brand-700">{p.title}</p>
-                    {p.location && <p className="truncate text-xs text-slate-500">{p.location}</p>}
+                    <h2 className="font-display text-xl font-medium leading-tight">{p.name}</h2>
+                    <p className="font-medium text-accent">{p.title}</p>
+                    {p.location && <p className="text-muted">{p.location}</p>}
                   </div>
                 </div>
-                {p.description && <p className="mt-3 line-clamp-2 text-sm text-slate-600">{p.description}</p>}
-                <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-sm">
+                {p.description && <p className="mt-3 line-clamp-2 flex-1 text-muted">{p.description}</p>}
+                <div className="mt-4 border-t border-line pt-3">
                   {p.nextFree ? (
                     <>
-                      <span className="text-slate-600">
-                        Next: <span className="font-medium text-slate-900">{longDay(p.nextFree)}, {formatTime(p.nextFree)}</span>
-                      </span>
-                      <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">{p.freeSlots} open</span>
+                      <p>
+                        Next: <span className="font-semibold">{longDay(p.nextFree)}, {formatTime(p.nextFree)}</span>
+                      </p>
+                      <p className="text-muted">{plural(p.freeSlots, 'open time')} in the next two weeks</p>
                     </>
                   ) : (
-                    <span className="text-slate-500">No open slots in the next two weeks</span>
+                    <p className="text-muted">No open times in the next two weeks</p>
                   )}
                 </div>
               </Link>

@@ -1,19 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError, errorMessage } from '../../api/client'
 import { customerApi } from '../../api/endpoints'
 import type { Slot } from '../../api/types'
 import { ProviderPhoto } from '../../components/ProviderPhoto'
 import { useToast } from '../../components/Toast'
-import { addDays, formatTime, isoDay, longDay, parseDay, weekday } from '../../dates'
 import { Button, EmptyState, ErrorState, LoadingState, Modal, TextAreaField } from '../../components/ui'
+import { config } from '../../config'
+import { addDays, formatTime, isoDay, longDay, parseDay, weekday } from '../../dates'
+import { cancelDeadline, plural, timeRange } from '../../format'
 
 const WINDOW = 7
 
 export function ProviderPage() {
   const id = Number(useParams().id)
-  const today = useMemo(() => isoDay(new Date()), [])
+  const [today] = useState(() => isoDay(new Date()))
   const [from, setFrom] = useState(today)
   const [day, setDay] = useState<string | null>(null)
   const [picked, setPicked] = useState<Slot | null>(null)
@@ -24,88 +26,129 @@ export function ProviderPage() {
 
   const dates = Array.from({ length: WINDOW }, (_, i) => addDays(from, i))
   const byDay = (d: string) => (slots.data ?? []).filter((s) => s.start.slice(0, 10) === d)
-  const selected = day && dates.includes(day) ? day : (dates.find((d) => byDay(d).some((s) => s.status === 'AVAILABLE')) ?? dates[0])
+  const openOn = (d: string) => byDay(d).filter((s) => s.status === 'AVAILABLE')
+  const selected = day && dates.includes(day) ? day : (dates.find((d) => openOn(d).length > 0) ?? dates[0])
+  const nextWithOpenings = dates.find((d) => d > selected && openOn(d).length > 0)
+  const move = (days: number) => {
+    const next = addDays(from, days)
+    setFrom(next < today ? today : next)
+    setDay(null)
+  }
 
   if (providers.isError) return <ErrorState message={errorMessage(providers.error)} onRetry={() => providers.refetch()} />
   if (!providers.isPending && !provider) {
-    return <EmptyState title="That provider does not exist" action={<Link to="/providers" className="font-medium text-brand-700 hover:underline">Back to providers</Link>} />
+    return (
+      <EmptyState
+        title="That provider does not exist"
+        action={
+          <Link to="/providers" className="btn btn-secondary">
+            Back to providers
+          </Link>
+        }
+      />
+    )
   }
+
+  const open = openOn(selected)
+  const taken = byDay(selected).length - open.length
 
   return (
     <>
-      <Link to="/providers" className="text-sm font-medium text-brand-700 hover:underline">
-        ← All providers
-      </Link>
+      <p className="mb-3">
+        <Link to="/providers" className="link">
+          All providers
+        </Link>
+      </p>
       {provider && (
-        <header className="mt-3 flex items-center gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <ProviderPhoto id={provider.id} name={provider.name} title={provider.title} className="size-20 text-2xl" />
-          <div className="min-w-0">
-            <h1 className="text-xl font-semibold text-slate-900">{provider.name}</h1>
-            <p className="font-medium text-brand-700">{provider.title}</p>
-            {provider.location && <p className="text-sm text-slate-500">{provider.location}</p>}
-            {provider.description && <p className="mt-1 text-sm text-slate-600">{provider.description}</p>}
+        <header className="card flex flex-wrap items-center gap-5 p-5 sm:p-6">
+          <ProviderPhoto name={provider.name} title={provider.title} className="size-24 text-2xl" />
+          <div className="min-w-0 flex-1">
+            <h1 className="font-display text-3xl font-medium tracking-tight">{provider.name}</h1>
+            <p className="font-medium text-accent">{provider.title}</p>
+            {provider.location && <p className="text-muted">{provider.location}</p>}
+            {provider.description && <p className="mt-1 max-w-[62ch]">{provider.description}</p>}
           </div>
         </header>
       )}
 
-      <section className="mt-6 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="font-semibold text-slate-900">Pick a time</h2>
+      <section aria-labelledby="pick" className="card mt-6 p-5 sm:p-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 id="pick" className="font-display text-2xl font-medium">
+            Pick a time
+          </h2>
           <div className="flex gap-2">
-            <Button variant="secondary" small disabled={from <= today} onClick={() => setFrom(addDays(from, -WINDOW) < today ? today : addDays(from, -WINDOW))}>
-              ← Earlier
+            <Button variant="secondary" compact disabled={from <= today} onClick={() => move(-WINDOW)}>
+              Earlier week
             </Button>
-            <Button variant="secondary" small onClick={() => setFrom(addDays(from, WINDOW))}>
-              Later →
+            <Button variant="secondary" compact onClick={() => move(WINDOW)}>
+              Later week
             </Button>
           </div>
         </div>
 
-        <ul className="grid grid-cols-7 gap-1.5" role="tablist" aria-label="Days">
+        <ul className="grid grid-cols-4 gap-2 sm:grid-cols-7" aria-label="Days">
           {dates.map((d) => {
-            const open = byDay(d).filter((s) => s.status === 'AVAILABLE').length
+            const count = openOn(d).length
+            const on = selected === d
             return (
               <li key={d}>
                 <button
-                  role="tab"
-                  aria-selected={selected === d}
+                  type="button"
+                  aria-pressed={on}
                   onClick={() => setDay(d)}
-                  className={`w-full rounded-lg border px-1 py-2 text-center transition ${selected === d ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 hover:border-brand-400'}`}
+                  className={`flex min-h-20 w-full flex-col items-center justify-center border px-1 py-2 transition-colors ${on ? 'border-accent bg-accent text-accent-ink' : 'border-line bg-surface hover:border-line-strong'}`}
+                  style={{ borderRadius: 'var(--r-ctl)' }}
                 >
-                  <span className={`block text-[11px] uppercase ${selected === d ? 'text-white/80' : 'text-slate-500'}`}>{weekday(d)}</span>
-                  <span className="block text-lg font-semibold">{parseDay(d).getDate()}</span>
-                  <span className={`block text-[11px] font-semibold ${selected === d ? 'text-white' : open > 0 ? 'text-emerald-600' : 'text-slate-400'}`}>{open > 0 ? `${open} open` : '–'}</span>
+                  <span className={`text-[0.8125rem] ${on ? '' : 'text-muted'}`}>{weekday(d)}</span>
+                  <span className="font-display text-2xl font-medium leading-tight">{parseDay(d).getDate()}</span>
+                  <span className={`text-[0.8125rem] font-medium ${on ? '' : count > 0 ? 'text-ready' : 'text-muted'}`}>{count > 0 ? `${count} open` : 'none'}</span>
                 </button>
               </li>
             )
           })}
         </ul>
 
-        <div className="mt-5">
-          <h3 className="mb-2 text-sm font-medium text-slate-700">{longDay(selected)}</h3>
+        <div className="mt-6" aria-live="polite">
+          <h3 className="mb-3 font-semibold">{longDay(selected)}</h3>
           {slots.isPending ? (
             <LoadingState />
           ) : slots.isError ? (
             <ErrorState message={errorMessage(slots.error)} onRetry={() => slots.refetch()} />
-          ) : byDay(selected).length === 0 ? (
-            <p className="text-sm text-slate-500">No slots on this day. Try another day.</p>
-          ) : (
-            <ul className="flex flex-wrap gap-2">
-              {byDay(selected).map((s) => (
+          ) : open.length > 0 ? (
+            <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+              {open.map((s) => (
                 <li key={s.id}>
                   <button
-                    disabled={s.status !== 'AVAILABLE'}
+                    type="button"
                     onClick={() => setPicked(s)}
-                    title={s.status === 'AVAILABLE' ? 'Book this time' : 'Already taken'}
-                    className={`rounded-lg border px-3 py-2 text-sm font-medium transition ${
-                      s.status === 'AVAILABLE' ? 'border-brand-300 bg-brand-50 text-brand-800 hover:bg-brand-600 hover:text-white' : 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 line-through'
-                    }`}
+                    className="relative flex min-h-14 w-full flex-col items-center justify-center border border-accent bg-accent-soft px-2 py-1.5 font-semibold text-ink transition-colors hover:bg-accent hover:text-accent-ink"
+                    style={{ borderRadius: 'var(--r-ctl)' }}
                   >
-                    {formatTime(s.start)}
+                    <span>
+                      <span className="sr-only">Book </span>
+                      {formatTime(s.start)}
+                    </span>
+                    <span className="text-[0.8125rem] font-normal">{s.minutes} min</span>
                   </button>
                 </li>
               ))}
             </ul>
+          ) : (
+            <p className="text-muted">No open times on this day.</p>
+          )}
+          {!slots.isPending && !slots.isError && taken > 0 && <p className="mt-3 text-muted">{plural(taken, 'other time')} on this day {taken === 1 ? 'is' : 'are'} already taken.</p>}
+          {!slots.isPending && !slots.isError && open.length === 0 && (
+            <div className="mt-3">
+              {nextWithOpenings ? (
+                <Button variant="secondary" compact onClick={() => setDay(nextWithOpenings)}>
+                  Show {longDay(nextWithOpenings)}
+                </Button>
+              ) : (
+                <Button variant="secondary" compact onClick={() => move(WINDOW)}>
+                  Look in the following week
+                </Button>
+              )}
+            </div>
           )}
         </div>
       </section>
@@ -135,26 +178,27 @@ function BookModal({ slot, providerName, onClose }: { slot: Slot; providerName: 
   })
 
   return (
-    <Modal title="Confirm your booking" onClose={onClose}>
+    <Modal title="Request this appointment" onClose={onClose}>
       <div className="space-y-4">
-        <p className="rounded-lg bg-brand-50 px-3 py-2 text-sm text-brand-900">
-          <span className="font-semibold">{providerName}</span>
-          <br />
-          {longDay(slot.start)}, {formatTime(slot.start)} to {formatTime(slot.end)} ({slot.minutes} minutes)
-        </p>
+        <div className="border-l-2 border-accent bg-accent-soft p-3">
+          <p className="font-semibold">{providerName}</p>
+          <p>
+            {longDay(slot.start)}, {timeRange(slot.start, slot.end)} ({slot.minutes} minutes)
+          </p>
+        </div>
         {error && (
-          <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+          <p role="alert" className="border border-bad bg-bad-soft p-3 font-medium text-bad">
             {error}
           </p>
         )}
-        <TextAreaField label="What is it about? (optional)" rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
-        <p className="text-xs text-slate-500">The provider confirms your request. You can cancel up to two hours before it starts.</p>
-        <div className="flex justify-end gap-2">
+        <TextAreaField label="What is it about? (optional)" rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} hint="The provider reads this." />
+        <p className="text-muted">The provider confirms your request. You can cancel until {cancelDeadline(slot.start, config.cancelNoticeHours)}.</p>
+        <div className="flex flex-wrap justify-end gap-3">
           <Button variant="secondary" onClick={onClose} disabled={book.isPending}>
             Back
           </Button>
           <Button loading={book.isPending} onClick={() => book.mutate()}>
-            Book this time
+            Request this time
           </Button>
         </div>
       </div>

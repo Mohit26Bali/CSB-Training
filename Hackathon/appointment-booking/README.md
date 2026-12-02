@@ -34,8 +34,8 @@ machine only. Without the `dev` profile the app needs `DB_USERNAME`, `DB_PASSWOR
 
 ## Features
 
-- **Provider:** creates slots one at a time or a whole stretch at once (for example 09:00 to 12:00 in 30-minute pieces), sees a week calendar coloured by open, pending and confirmed, confirms or cancels appointments (a reason is mandatory), withdraws open slots, edits the public profile and sees a dashboard (today, to confirm, open slots, how full the week is).
-- **Customer:** searches providers by name, speciality or place, sees their open slots day by day, books with an optional note, follows upcoming and previous appointments and cancels up to two hours before.
+- **Provider:** creates slots one at a time or a whole stretch at once (for example 09:00 to 12:00 in 30-minute pieces), sees a week calendar coloured by open, pending and confirmed, works through requests (waiting ones first, **select several and confirm**, a count in the menu), confirms or cancels appointments (a reason is mandatory), withdraws open slots, edits the public profile and sees a dashboard (today, to confirm, open slots, how full the week is).
+- **Customer:** searches providers by name, speciality or place, sees only the bookable times day by day, books with an optional note, follows upcoming and previous appointments and cancels up to two hours before (the deadline is shown in words).
 - Calendar UI, appointment search and cancellation reason (the case's bonus features).
 
 ## Business rules
@@ -105,7 +105,8 @@ backend/src/main/java/com/hackathon/appointment
 ├── entity        User, Provider, Slot, Appointment, Role, AppointmentStatus
 ├── dto           requests and responses, ErrorResponse
 └── exception     GlobalExceptionHandler and the business exceptions
-frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav, demo accounts)
+frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav) · index.css (design tokens)
+                  devAccounts.ts (demo logins, development builds only)
 ```
 
 Controllers handle HTTP only, services hold the business rules, repositories only query.
@@ -117,6 +118,23 @@ Data processing in the services uses Java Streams. Tables are created by Hiberna
 cd backend
 ./mvnw test        # 58 tests on in-memory H2 (no MySQL needed): slot rules, bulk creation, browsing, booking, overlaps, notice period, provider decisions, search, profile, dashboard, roles, retried bookings, paging, the bounded dashboard, the practice clock, login throttling, parallel bookings and slot creation
 ```
+
+Front end:
+
+```bash
+cd frontend
+npm test           # 8 unit tests: dates, status words, time ranges, the cancellation deadline
+npm run e2e        # 29 browser tests (below)
+npm run lint
+npm run build      # type-check and production build
+```
+
+**Browser tests** (`frontend/e2e`, Playwright, using the Edge or Chrome already on your machine; set `PW_CHANNEL=chrome` for Chrome).
+`npm run e2e` starts its own backend on in-memory H2 with the demo data (no MySQL, no credentials) and the Vite dev server, so ports
+8120 and 5120 must be free. It covers the customer flow (register, search, request, cancel, losing a race for a time, return after
+sign-in), the provider's work (bulk confirm, cancel with a reason, adding and withdrawing times, paging, the waiting count), layout at
+390, 768, 1024 and 1440 px (no sideways scroll, nothing under 44 px to tap), accessibility (axe, WCAG 2.2 AA, every page in light and
+dark mode, and the booking dialog), and dialog and keyboard use.
 
 API walkthrough with the Postman CLI (backend must be running; the run is repeatable):
 
@@ -139,6 +157,15 @@ Set these environment variables (see `application.properties`; the `dev` profile
 | `APP_TIMEZONE` | optional | the practice's time zone, default `Asia/Kolkata` |
 | `SEED_DEMO_DATA` | optional | `true` seeds the demo users and appointments (the dev profile does) |
 
+## Front-end design
+
+**This project's front end is hand-built.** Do not run `../tools/apply_look.py` or `apply_theme.py` on it: they would overwrite the design
+with the generator's template look.
+
+Colours are semantic tokens in `src/index.css`; dark mode redefines the same tokens. Fonts (Fraunces and Hanken Grotesk) are bundled, so
+no page asks another site for anything. Controls are at least 44 px, dialogs keep focus inside and do not close on a stray click, and
+colour is never the only sign of a state. The demo logins appear on the sign-in page in development builds only.
+
 ## Images
 
 The login-page photos in `frontend/public/hero` come from [Pexels](https://www.pexels.com) (free licence)
@@ -147,6 +174,12 @@ and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `
 ## Known limitations
 
 - No reminders by email or SMS, no recurring slots and no waiting list.
+- No limit on how many appointments one customer may hold, and a request the provider never answers keeps its time until it starts. Both
+  need a business decision (see `docs/review`).
+- No reschedule, no completed or no-show state, no admin screen for creating or disabling providers.
+- The provider calendar shows a time that has already passed today as "Open"; the server still refuses to book it.
+- Registration has no rate limit; the booking note is stored as plain text.
+- Tables are managed by Hibernate (`ddl-auto=update`); there are no migrations. Indexes have been exercised on H2 only.
 - A slot is open to everyone; a provider cannot restrict it to certain customers.
 - Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.

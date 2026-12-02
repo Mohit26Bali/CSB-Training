@@ -5,20 +5,20 @@ import { errorMessage } from '../../api/client'
 import { providerApi } from '../../api/endpoints'
 import type { Appointment } from '../../api/types'
 import { DateBlock } from '../../components/DateBlock'
-import { formatTime, longDay, parseDay, weekday } from '../../dates'
 import { Button, EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge } from '../../components/ui'
+import { longDay, parseDay, weekday } from '../../dates'
+import { plural, timeRange } from '../../format'
 import { CancelModal } from './CancelModal'
 import { useConfirm } from './useConfirm'
 
-function Stat({ label, value, hint, to }: { label: string; value: string | number; hint?: string; to?: string }) {
-  const body = (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-brand-300">
-      <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
-      <p className="mt-1 text-2xl font-semibold text-slate-900">{value}</p>
-      {hint && <p className="text-xs text-slate-500">{hint}</p>}
+function Stat({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
+  return (
+    <div className="card p-4">
+      <dt className="text-muted">{label}</dt>
+      <dd className="mt-1 font-display text-3xl font-medium">{value}</dd>
+      {hint && <dd className="text-sm text-muted">{hint}</dd>}
     </div>
   )
-  return to ? <Link to={to}>{body}</Link> : body
 }
 
 export function DashboardPage() {
@@ -32,60 +32,81 @@ export function DashboardPage() {
 
   return (
     <>
-      <PageHeader title="Your week" subtitle="Requests to answer, what is booked and how full your calendar is." actions={<Link to="/provider/calendar"><Button>Open calendar</Button></Link>} />
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5">
-        <Stat label="Today" value={d.todayAppointments} hint="appointments" to="/provider/appointments" />
-        <Stat label="To confirm" value={d.pending} hint="pending requests" to="/provider/appointments" />
+      <PageHeader
+        title="Your week"
+        subtitle="Requests to answer, what is booked and how full your calendar is."
+        actions={
+          <Link to="/provider/calendar" className="btn btn-primary">
+            Open calendar
+          </Link>
+        }
+      />
+      <dl className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5">
+        <Stat label="Today" value={d.todayAppointments} hint="appointments" />
+        <Stat label="To confirm" value={d.pending} hint="pending requests" />
         <Stat label="Confirmed ahead" value={d.upcomingConfirmed} />
-        <Stat label="Open slots" value={d.freeSlotsWeek} hint="this week" to="/provider/calendar" />
+        <Stat label="Open times" value={d.freeSlotsWeek} hint="this week" />
         <Stat label="Calendar filled" value={`${d.utilisationPercent}%`} hint={`${d.bookedSlotsWeek} booked this week`} />
-      </div>
+      </dl>
+      {d.pending > 0 && (
+        <p className="mt-4">
+          <Link to="/provider/appointments" className="link">
+            Answer {plural(d.pending, 'waiting request')}
+          </Link>
+        </p>
+      )}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_1.4fr]">
-        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="font-semibold text-slate-900">Next 7 days</h2>
-          <p className="mb-4 text-sm text-slate-600">Slots offered and how many are booked.</p>
-          <ul className="flex h-44 items-end gap-2">
+        <section aria-labelledby="week" className="card p-5">
+          <h2 id="week" className="font-display text-2xl font-medium">
+            Next 7 days
+          </h2>
+          <p className="mb-4 text-muted">Times offered, and how many are booked (dark).</p>
+          <ul className="flex h-52 items-end gap-2">
             {d.days.map((day) => (
-              <li key={day.date} className="flex h-full flex-1 flex-col items-center justify-end gap-1" title={`${day.date}: ${day.booked} of ${day.slots} booked`}>
-                <span className="text-[11px] font-semibold text-slate-700">{day.booked}/{day.slots}</span>
-                <div className="relative flex w-full flex-1 items-end rounded bg-slate-100">
-                  <div className="w-full rounded bg-brand-200" style={{ height: `${(day.slots / most) * 100}%` }}>
-                    <div className="absolute bottom-0 w-full rounded bg-brand-600" style={{ height: `${(day.booked / most) * 100}%` }} />
-                  </div>
+              <li key={day.date} className="flex h-full flex-1 flex-col items-center justify-end gap-1" aria-label={`${weekday(day.date)} ${parseDay(day.date).getDate()}: ${day.booked} of ${day.slots} booked`}>
+                <span className="text-[0.8125rem] font-semibold" aria-hidden="true">
+                  {day.booked}/{day.slots}
+                </span>
+                <div className="relative flex w-full flex-1 items-end bg-sunken" aria-hidden="true">
+                  <div className="w-full bg-accent-soft" style={{ height: `${(day.slots / most) * 100}%` }} />
+                  <div className="absolute bottom-0 w-full bg-accent" style={{ height: `${(day.booked / most) * 100}%` }} />
                 </div>
-                <span className="text-[10px] text-slate-500">{weekday(day.date)}</span>
-                <span className="text-[10px] text-slate-400">{parseDay(day.date).getDate()}</span>
+                <span className="text-[0.8125rem] text-muted" aria-hidden="true">
+                  {weekday(day.date)}
+                </span>
               </li>
             ))}
           </ul>
         </section>
 
-        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="mb-3 font-semibold text-slate-900">Coming up</h2>
+        <section aria-labelledby="next" className="card p-5">
+          <h2 id="next" className="mb-3 font-display text-2xl font-medium">
+            Coming up
+          </h2>
           {d.next.length === 0 ? (
-            <EmptyState title="Nothing booked yet" hint="Open more slots to let customers book." />
+            <EmptyState title="Nothing booked yet" hint="Open more times to let customers book." />
           ) : (
-            <ul className="space-y-3">
+            <ul className="divide-y divide-line">
               {d.next.map((a) => (
-                <li key={a.id} className="flex items-center gap-3">
+                <li key={a.id} className="flex flex-wrap items-center gap-3 py-3">
                   <DateBlock start={a.start} />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium text-slate-900">
+                  <div className="min-w-0 flex-1 basis-48">
+                    <p className="flex flex-wrap items-center gap-2 font-semibold">
                       {a.customerName} <StatusBadge status={a.status} />
                     </p>
-                    <p className="text-sm text-slate-600">
-                      {longDay(a.start)}, {formatTime(a.start)} to {formatTime(a.end)}
+                    <p className="text-muted">
+                      {longDay(a.start)}, {timeRange(a.start, a.end)}
                     </p>
-                    {a.reason && <p className="truncate text-xs text-slate-500">“{a.reason}”</p>}
+                    {a.reason && <p className="text-muted">“{a.reason}”</p>}
                   </div>
                   <div className="flex gap-2">
                     {a.canConfirm && (
-                      <Button small loading={confirm.isPending && confirm.variables === a.id} onClick={() => confirm.mutate(a.id)}>
+                      <Button compact loading={confirm.isPending && confirm.variables === a.id} onClick={() => confirm.mutate(a.id)} aria-label={`Confirm ${a.number}`}>
                         Confirm
                       </Button>
                     )}
-                    <Button small variant="secondary" onClick={() => setCancelling(a)}>
+                    <Button compact variant="secondary" onClick={() => setCancelling(a)} aria-label={`Cancel ${a.number}`}>
                       Cancel
                     </Button>
                   </div>

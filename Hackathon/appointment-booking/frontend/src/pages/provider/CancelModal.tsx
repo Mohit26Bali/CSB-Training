@@ -3,8 +3,8 @@ import { useState } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import { providerApi } from '../../api/endpoints'
 import { useToast } from '../../components/Toast'
-import { formatTime, longDay } from '../../dates'
 import { Button, Modal, TextAreaField } from '../../components/ui'
+import { formatTime, longDay } from '../../dates'
 
 export interface CancelTarget {
   id: number
@@ -23,7 +23,7 @@ export function CancelModal({ appointment, onClose }: { appointment: CancelTarge
   const cancel = useMutation({
     mutationFn: () => providerApi.cancel(appointment.id, reason),
     onSuccess: (a) => {
-      toast.success(`${a.number} is cancelled and the slot is open again`)
+      toast.success(`${a.number} is cancelled and the time is open again`)
       queryClient.invalidateQueries()
       onClose()
     },
@@ -36,11 +36,11 @@ export function CancelModal({ appointment, onClose }: { appointment: CancelTarge
   return (
     <Modal title={`Cancel ${appointment.number}?`} onClose={onClose}>
       <div className="space-y-4">
-        <p className="text-sm text-slate-600">
+        <p className="text-muted">
           {appointment.customerName}, {longDay(appointment.start)} at {formatTime(appointment.start)}. They will see your reason.
         </p>
-        <TextAreaField label="Reason" rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} error={error ?? undefined} />
-        <div className="flex justify-end gap-2">
+        <TextAreaField label="Reason for the customer" rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} error={error ?? undefined} />
+        <div className="flex flex-wrap justify-end gap-3">
           <Button variant="secondary" onClick={onClose} disabled={cancel.isPending}>
             Keep it
           </Button>
