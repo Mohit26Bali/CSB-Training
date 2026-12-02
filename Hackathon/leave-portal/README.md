@@ -33,8 +33,8 @@ Without the profile the app needs `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET`,
 
 ## Features
 
-- **Employee:** see the yearly balance for annual, sick and casual leave (and unpaid, which has no limit), including days already requested; request leave with a live working-day count; see all requests and their status; cancel a pending request, or approved leave that has not started yet.
-- **Manager:** review queue with approve / reject (an optional message goes to the employee), search and filter by type, a team calendar showing who is away each day, and managers can take leave too (another manager decides it).
+- **Employee:** see the balance for last, this or next year for annual, sick and casual leave (and unpaid, which has no limit), including days already requested; request leave with a live working-day count against the balance of the chosen year; follow upcoming leave and history; cancel a pending request, or approved leave that has not started yet.
+- **Manager:** review queue that shows, beside each pending request, the days left and **who else is away** on those dates; approve (one or several at once) or reject with an optional message; search and filter by type; a count of waiting requests in the menu; a team calendar (month grid, or a day list on a phone). Managers take leave too (another manager decides it).
 - Different leave types, calendar view and search/filter (the case's bonus features).
 
 ## Business rules
@@ -43,6 +43,7 @@ Without the profile the app needs `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET`,
 |---|---|
 | End date cannot be before the start date | `400` with a field error |
 | Leave days must be positive: Saturday and Sunday are not counted, so a weekend-only range is refused | `400` with a field error |
+| Leave can be requested from last year to next year only | `400` with a field error |
 | Leave must start and end in the same calendar year | `400` with a field error |
 | Not enough balance (pending requests count against it too) | `400` |
 | Overlapping pending or approved leave for the same employee is prevented, at request time and again at approval | `409` |
@@ -67,9 +68,11 @@ All endpoints except login and register need `Authorization: Bearer <token>`.
 | GET | /api/leave/types | any | Leave types |
 | GET | /api/leave/balance?year= | any | Own balance per type (this year, or last/next year) |
 | POST | /api/leave | any | Request leave `{leaveType, startDate, endDate, reason}` |
-| GET | /api/leave/my?status=&type= | any | Own requests |
+| GET | /api/leave/my?status=&type=&page=&size= | any | Own requests, latest dates first. `page` (from 0) and `size` (1 to 100) are optional; without them every match is returned |
 | DELETE | /api/leave/{id} | any | Cancel own pending, or approved-and-not-started, leave |
-| GET | /api/manager/leave?status=&type=&search= | MANAGER | All requests |
+| GET | /api/manager/leave?status=&type=&search=&page=&size= | MANAGER | All requests, newest first. Pending ones carry `review`: days left, days left after, and who else is away |
+| GET | /api/manager/leave/summary | MANAGER | `{"pending": n}`: requests this manager could decide |
+| GET | /api/health | public | `{"status":"UP"}` |
 | PUT | /api/manager/leave/{id}/approve | MANAGER | Approve, optional `{note}` |
 | PUT | /api/manager/leave/{id}/reject | MANAGER | Reject, optional `{note}` |
 | GET | /api/manager/leave/calendar?month=2026-10 | MANAGER | Approved leave in a month |
@@ -96,7 +99,8 @@ backend/src/main/java/com/hackathon/leave
 ├── entity        User, LeaveRequest, LeaveBalance, LeaveType, LeaveStatus, Role
 ├── dto           requests and responses, ErrorResponse
 └── exception     GlobalExceptionHandler and the business exceptions
-frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav, demo accounts)
+frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav) · index.css (design tokens)
+                  devAccounts.ts (demo logins, development builds only)
 ```
 
 Controllers handle HTTP only, services hold the business rules, repositories only query.
@@ -106,8 +110,23 @@ Data processing in the services uses Java Streams. Tables are created by Hiberna
 
 ```bash
 cd backend
-./mvnw test        # 39 tests on in-memory H2 (no MySQL needed): working days, validation, overlap, balances, approval, cancellation, calendar, roles, concurrency
+./mvnw test        # 52 tests on in-memory H2 (no MySQL needed): working days, validation, the year limit, overlap, balances, approval, review context, paging, cancellation, calendar, roles, login throttling, concurrency
 ```
+
+Front end:
+
+```bash
+cd frontend
+npm test           # 10 unit tests: years and balances, the request preview, the month grid
+npm run e2e        # 29 browser tests (below)
+npm run lint
+npm run build      # type-check and production build
+```
+
+**Browser tests** (`frontend/e2e`, Playwright, using the Edge or Chrome already on your machine; set `PW_CHANNEL=chrome` for Chrome).
+`npm run e2e` starts its own backend on in-memory H2 with the demo data (no MySQL, no credentials) and the Vite dev server, so ports
+8112 and 5112 must be free. It covers the employee flow, the manager's decisions, the calendar, layout at 390, 768, 1024 and 1440 px (no
+sideways scroll, nothing under 44 px to tap), accessibility (axe, WCAG 2.2 AA, light and dark), and dialog and keyboard use.
 
 API walkthrough with the Postman CLI (backend must be running; the run is repeatable):
 
@@ -123,6 +142,12 @@ Environment variables override the defaults in `application.properties`:
 `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET` (32+ characters) are required: the app names any that is missing and stops. The `dev`
 profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data).
 
+## Front-end design
+
+**This project's front end is hand-built.** Do not run `../tools/apply_look.py` or `apply_theme.py` on it: they would overwrite the design
+with the generator's template look. Colours are semantic tokens in `src/index.css`; fonts are bundled; controls are at least 44 px;
+dialogs keep focus inside, and forms do not close on a stray click.
+
 ## Images
 
 The login-page photos in `frontend/public/hero` come from [Pexels](https://www.pexels.com) (free licence)
@@ -132,6 +157,9 @@ and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `
 
 - Public holidays and half-days are not modelled.
 - Leave cannot span two calendar years: submit two requests.
-- Filtering is done in memory (Java Streams), which is fine for a team but would need paging for a large company.
+- Anyone who can reach the sign-up page gets an employee account with a full allowance. Allowances are fixed in code: no pro-rata, carry-over or adjustments.
+- No teams: any manager can decide anyone else’s leave, and nothing limits how many people are away at once.
+- A request nobody answers stays pending after its dates pass; started leave cannot be shortened.
+- No notifications. Tables are managed by Hibernate (`ddl-auto=update`); there are no migrations.
 - Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.

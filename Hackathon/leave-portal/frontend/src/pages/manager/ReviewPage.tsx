@@ -1,181 +1,208 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
-import { leaveApi, managerApi } from '../../api/endpoints'
-import type { Leave, LeaveStatus } from '../../api/types'
+import { leaveApi, managerApi, PAGE_SIZE } from '../../api/endpoints'
+import type { Leave, LeaveStatus, ReviewContext } from '../../api/types'
 import { useAuth } from '../../auth/AuthContext'
 import { useToast } from '../../components/Toast'
-import {
-  Button,
-  EmptyState,
-  ErrorState,
-  formatDate,
-  LoadingState,
-  Modal,
-  PageHeader,
-  StatusBadge,
-  Tag,
-  TextAreaField,
-} from '../../components/ui'
+import { Button, EmptyState, ErrorState, Field, LoadingState, Modal, PageHeader, Segmented, SelectField, StatusBadge, TextAreaField } from '../../components/ui'
 import { formatRange } from '../../dates'
+import { awayList, formatDate, plural } from '../../format'
 import { useDebounced } from '../../hooks'
 
-type Tab = LeaveStatus | 'ALL'
+type Filter = LeaveStatus | ''
 
-const tabs: { value: Tab; label: string }[] = [
+const filters: { value: Filter; label: string }[] = [
   { value: 'PENDING', label: 'Pending' },
   { value: 'APPROVED', label: 'Approved' },
   { value: 'REJECTED', label: 'Rejected' },
   { value: 'CANCELLED', label: 'Cancelled' },
-  { value: 'ALL', label: 'All' },
+  { value: '', label: 'All' },
 ]
+
+/** What a manager needs in order to decide: what it does to the balance, and who else is already away. */
+function Context({ leave, review }: { leave: Leave; review: ReviewContext }) {
+  const short = review.remainingAfter !== null && review.remainingAfter < 0
+  return (
+    <div className="mt-2 space-y-1 border-l-2 border-accent bg-accent-soft p-3">
+      <p className={short ? 'font-semibold text-bad' : ''}>
+        {review.remaining === null
+          ? `${leave.leaveTypeLabel} has no limit.`
+          : `${plural(review.remaining, 'day')} of ${leave.leaveTypeLabel.toLowerCase()} left, ${review.remainingAfter} after this.`}
+      </p>
+      <p className={review.alsoAway.length > 0 ? 'font-semibold' : ''}>
+        {review.alsoAway.length === 0 ? 'Nobody else has approved leave on these dates.' : `Also away then: ${awayList(review.alsoAway)}.`}
+      </p>
+    </div>
+  )
+}
 
 export function ReviewPage() {
   const { user } = useAuth()
   const toast = useToast()
   const queryClient = useQueryClient()
-  const [tab, setTab] = useState<Tab>('PENDING')
+  const [status, setStatus] = useState<Filter>('PENDING')
   const [type, setType] = useState('')
   const [search, setSearch] = useState('')
+  const q = useDebounced(search)
+  const [selected, setSelected] = useState<number[]>([])
+  const [bulkBusy, setBulkBusy] = useState(false)
   const [toReject, setToReject] = useState<Leave | null>(null)
-  const debouncedSearch = useDebounced(search)
 
-  const status = tab === 'ALL' ? undefined : tab
-  const list = useQuery({
-    queryKey: ['manager', 'leave', status, type, debouncedSearch],
-    queryFn: () => managerApi.list({ status, type: type || undefined, search: debouncedSearch || undefined }),
+  const types = useQuery({ queryKey: ['leave', 'types'], queryFn: leaveApi.types, staleTime: Infinity })
+  const list = useInfiniteQuery({
+    queryKey: ['manager', 'leave', status, type, q],
+    queryFn: ({ pageParam }) => managerApi.list({ status: status || undefined, type: type || undefined, search: q || undefined }, pageParam, PAGE_SIZE),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => (last.length === PAGE_SIZE ? pages.length : undefined),
     placeholderData: (previous) => previous,
   })
-  const types = useQuery({ queryKey: ['leave', 'types'], queryFn: leaveApi.types, staleTime: Infinity })
+  const items = list.data?.pages.flat() ?? []
+  const mayDecide = (l: Leave) => l.status === 'PENDING' && l.employeeUsername !== user?.username
+  const decidable = items.filter(mayDecide).map((l) => l.id)
+  const chosen = selected.filter((id) => decidable.includes(id))
 
   const approve = useMutation({
     mutationFn: (id: number) => managerApi.approve(id),
-    onSuccess: (l) => toast.success(`Approved ${l.days} day(s) for ${l.employeeName}`),
+    onSuccess: (l) => toast.success(`Approved ${plural(l.days, 'day')} for ${l.employeeName}`),
     onError: (err) => toast.error(errorMessage(err)),
     // refresh even on failure: a conflict usually means something changed since the list loaded
     onSettled: () => queryClient.invalidateQueries(),
   })
 
-  const filtered = type !== '' || search !== ''
+  // One at a time: each approval takes that employee's lock, and one refusal must not stop the rest.
+  async function approveSelected() {
+    setBulkBusy(true)
+    let done = 0
+    const failures: string[] = []
+    for (const id of chosen) {
+      try {
+        await managerApi.approve(id)
+        done++
+      } catch (err) {
+        failures.push(errorMessage(err))
+      }
+    }
+    setBulkBusy(false)
+    setSelected([])
+    queryClient.invalidateQueries()
+    if (done > 0) toast.success(`${plural(done, 'request')} approved`)
+    if (failures.length > 0) toast.error(`${plural(failures.length, 'request')} could not be approved: ${failures[0]}`)
+  }
+
+  const reset = (change: () => void) => {
+    setSelected([])
+    change()
+  }
 
   return (
     <>
-      <PageHeader title="Review leave requests" subtitle="Approving a request deducts the days from the employee’s balance." />
-
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div role="tablist" aria-label="Filter by status" className="flex gap-1 overflow-x-auto">
-          {tabs.map((t) => (
-            <button
-              key={t.value}
-              role="tab"
-              aria-selected={tab === t.value}
-              onClick={() => setTab(t.value)}
-              className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${
-                tab === t.value ? 'bg-brand-700 text-white' : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto flex flex-wrap gap-3">
-          <label htmlFor="search" className="sr-only">
-            Search requests
-          </label>
-          <input
-            id="search"
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search employee or reason"
-            className="w-56 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-          />
-          <label htmlFor="type" className="sr-only">
-            Filter by leave type
-          </label>
-          <select
-            id="type"
-            value={type}
-            onChange={(e) => setType(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-          >
-            <option value="">All leave types</option>
-            {(types.data ?? []).map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.label}
-              </option>
-            ))}
-          </select>
+      <PageHeader title="Review requests" subtitle="Approving a request deducts the days from the employee’s balance." />
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
+        <Segmented label="Filter by status" value={status} options={filters} onChange={(v) => reset(() => setStatus(v))} className="flex-wrap" />
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="w-60">
+            <Field label="Search" type="search" placeholder="Employee or reason" value={search} onChange={(e) => reset(() => setSearch(e.target.value))} />
+          </div>
+          <div className="w-48">
+            <SelectField label="Leave type" value={type} onChange={(e) => reset(() => setType(e.target.value))}>
+              <option value="">All leave types</option>
+              {(types.data ?? []).map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </SelectField>
+          </div>
         </div>
       </div>
+
+      {decidable.length > 1 && (
+        <div className="card sticky top-16 z-20 mb-4 flex flex-wrap items-center gap-3 p-3 lg:top-0" role="region" aria-label="Approve several">
+          <Button variant="secondary" compact onClick={() => setSelected(chosen.length === decidable.length ? [] : decidable)}>
+            {chosen.length === decidable.length ? 'Clear selection' : `Select all ${decidable.length}`}
+          </Button>
+          <Button compact disabled={chosen.length === 0} loading={bulkBusy} onClick={approveSelected}>
+            Approve selected{chosen.length > 0 ? ` (${chosen.length})` : ''}
+          </Button>
+        </div>
+      )}
 
       {list.isPending ? (
         <LoadingState />
       ) : list.isError ? (
         <ErrorState message={errorMessage(list.error)} onRetry={() => list.refetch()} />
-      ) : list.data.length === 0 ? (
+      ) : items.length === 0 ? (
         <EmptyState
-          title={filtered ? 'No requests match your filters' : tab === 'PENDING' ? 'No requests waiting' : 'Nothing to show'}
-          hint={tab === 'PENDING' && !filtered ? 'New leave requests will appear here.' : undefined}
+          title={type || search ? 'No requests match your filters' : status === 'PENDING' ? 'No requests waiting' : 'Nothing to show'}
+          hint={status === 'PENDING' && !type && !search ? 'New leave requests will appear here.' : undefined}
         />
       ) : (
-        <ul className="space-y-3">
-          {list.data.map((l) => {
+        <ul className="card divide-y divide-line">
+          {items.map((l) => {
             const own = l.employeeUsername === user?.username
+            const range = formatRange(l.startDate, l.endDate)
             return (
-              <li key={l.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="font-medium text-slate-900">
-                      {l.employeeName} <span className="font-normal text-slate-500">· {l.employeeUsername}</span>
-                      {own && <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600">You</span>}
-                    </p>
-                    <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-700">
-                      <span>{formatRange(l.startDate, l.endDate)}</span>
-                      <Tag tone="green">{l.leaveTypeLabel}</Tag>
-                      <span className="text-xs text-slate-500">
-                        {l.days} working day{l.days === 1 ? '' : 's'}
+              <li key={l.id} className="flex flex-wrap items-start gap-3 p-4">
+                {decidable.length > 1 &&
+                  (mayDecide(l) ? (
+                    <label className="grid size-11 shrink-0 cursor-pointer place-items-center">
+                      <input
+                        type="checkbox"
+                        className="size-5 accent-[var(--accent)]"
+                        checked={chosen.includes(l.id)}
+                        onChange={(e) => setSelected((s) => (e.target.checked ? [...s, l.id] : s.filter((id) => id !== l.id)))}
+                      />
+                      <span className="sr-only">
+                        Select {l.employeeName}, {range}
                       </span>
-                    </div>
-                    <p className="mt-1 text-sm text-slate-600">{l.reason}</p>
-                    <p className="mt-1 text-xs text-slate-500">Requested {formatDate(l.submittedAt)}</p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <StatusBadge status={l.status} />
-                    {l.status === 'PENDING' &&
-                      (own ? (
-                        <span className="text-xs text-slate-500">Another manager must decide your own request</span>
-                      ) : (
-                        <>
-                          <Button
-                            small
-                            loading={approve.isPending && approve.variables === l.id}
-                            disabled={approve.isPending}
-                            onClick={() => approve.mutate(l.id)}
-                          >
-                            Approve
-                          </Button>
-                          <Button variant="secondary" small disabled={approve.isPending} onClick={() => setToReject(l)}>
-                            Reject
-                          </Button>
-                        </>
-                      ))}
-                  </div>
-                </div>
-                {l.decidedBy && (l.status === 'APPROVED' || l.status === 'REJECTED') && (
-                  <p className="mt-3 text-xs text-slate-500">
-                    {l.status === 'APPROVED' ? 'Approved' : 'Rejected'} by {l.decidedBy} on {formatDate(l.decidedAt)}
-                    {l.decisionNote && (
-                      <span className="mt-2 block rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700">“{l.decisionNote}”</span>
-                    )}
+                    </label>
+                  ) : (
+                    <span className="block size-11 shrink-0" aria-hidden="true" />
+                  ))}
+                <div className="min-w-0 flex-1 basis-60 space-y-0.5">
+                  <h2 className="flex flex-wrap items-center gap-3 text-lg font-semibold">
+                    {l.employeeName} <StatusBadge status={l.status} />
+                  </h2>
+                  <p className="font-medium">
+                    {range} · {l.leaveTypeLabel}, {plural(l.days, 'working day')}
                   </p>
-                )}
+                  <p className="text-muted">{l.reason}</p>
+                  <p className="text-sm text-muted">Requested {formatDate(l.submittedAt)}</p>
+                  {l.review && <Context leave={l} review={l.review} />}
+                  {l.decidedBy && (
+                    <p className="text-sm text-muted">
+                      {l.status === 'REJECTED' ? 'Rejected' : 'Approved'} by {l.decidedByName ?? l.decidedBy} on {formatDate(l.decidedAt)}
+                    </p>
+                  )}
+                  {l.decisionNote && <p className="border-l-2 border-line-strong pl-3">“{l.decisionNote}”</p>}
+                  {l.cancelledAt && <p className="text-sm text-muted">Cancelled by the employee on {formatDate(l.cancelledAt)}</p>}
+                </div>
+                {l.status === 'PENDING' &&
+                  (own ? (
+                    <p className="max-w-56 self-center text-muted">Your own request: another manager must decide it.</p>
+                  ) : (
+                    <div className="flex gap-2 self-center">
+                      <Button compact loading={approve.isPending && approve.variables === l.id} disabled={approve.isPending || bulkBusy} onClick={() => approve.mutate(l.id)} aria-label={`Approve ${l.employeeName}, ${range}`}>
+                        Approve
+                      </Button>
+                      <Button compact variant="secondary" disabled={approve.isPending || bulkBusy} onClick={() => setToReject(l)} aria-label={`Reject ${l.employeeName}, ${range}`}>
+                        Reject
+                      </Button>
+                    </div>
+                  ))}
               </li>
             )
           })}
         </ul>
       )}
-
+      {list.hasNextPage && (
+        <div className="mt-6 flex justify-center">
+          <Button variant="secondary" loading={list.isFetchingNextPage} onClick={() => list.fetchNextPage()}>
+            Show more
+          </Button>
+        </div>
+      )}
       {toReject && <RejectModal leave={toReject} onClose={() => setToReject(null)} />}
     </>
   )
@@ -209,20 +236,13 @@ function RejectModal({ leave, onClose }: { leave: Leave; onClose: () => void }) 
   return (
     <Modal title="Reject this request?" onClose={onClose}>
       <form onSubmit={submit} noValidate className="space-y-4">
-        <p className="text-sm text-slate-600">
-          {leave.employeeName} asked for {leave.days} day(s) of {leave.leaveTypeLabel.toLowerCase()} ({formatRange(leave.startDate, leave.endDate)}).
+        <p className="text-muted">
+          {leave.employeeName} asked for {plural(leave.days, 'day')} of {leave.leaveTypeLabel.toLowerCase()} ({formatRange(leave.startDate, leave.endDate)}).
         </p>
-        <TextAreaField
-          label="Message to the employee (optional)"
-          maxLength={255}
-          placeholder="For example: please pick dates after the release"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          error={error ?? undefined}
-        />
-        <div className="flex justify-end gap-2">
+        <TextAreaField label="Message to the employee (optional)" maxLength={255} placeholder="For example: please pick dates after the release" value={note} onChange={(e) => setNote(e.target.value)} error={error ?? undefined} />
+        <div className="flex flex-wrap justify-end gap-3">
           <Button variant="secondary" onClick={onClose} disabled={reject.isPending}>
-            Cancel
+            Back
           </Button>
           <Button type="submit" variant="danger" loading={reject.isPending}>
             Reject request

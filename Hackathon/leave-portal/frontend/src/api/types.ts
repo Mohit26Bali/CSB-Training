@@ -16,6 +16,24 @@ export interface Leave {
   decidedBy: string | null
   decidedAt: string | null
   decisionNote: string | null
+  decidedByName: string | null
+  cancelledBy: string | null
+  cancelledAt: string | null
+  /** only on pending rows of the manager's list */
+  review: ReviewContext | null
+}
+
+export interface ReviewContext {
+  /** days of this type not yet used by approved leave that year; null for unlimited types */
+  remaining: number | null
+  remainingAfter: number | null
+  alsoAway: Away[]
+}
+
+export interface Away {
+  employeeName: string
+  startDate: string
+  endDate: string
 }
 
 export interface LeaveInput {
