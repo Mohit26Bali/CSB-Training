@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.hackathon.leave.dto.DecisionNote;
 import com.hackathon.leave.dto.LeaveResponse;
+import com.hackathon.leave.dto.PendingSummary;
 import com.hackathon.leave.entity.LeaveStatus;
 import com.hackathon.leave.exception.FieldValidationException;
 import com.hackathon.leave.service.LeaveService;
@@ -34,8 +35,15 @@ public class ManagerLeaveController {
     @GetMapping
     public List<LeaveResponse> list(@RequestParam(required = false) LeaveStatus status,
                                     @RequestParam(required = false) String type,
-                                    @RequestParam(required = false) String search) {
-        return service.allLeave(status, type, search);
+                                    @RequestParam(required = false) String search,
+                                    @RequestParam(required = false) Integer page,
+                                    @RequestParam(required = false) Integer size) {
+        return service.allLeave(status, type, search, page, size);
+    }
+
+    @GetMapping("/summary")
+    public PendingSummary summary(Authentication authentication) {
+        return service.pendingSummary(authentication.getName());
     }
 
     @PutMapping("/{id}/approve")

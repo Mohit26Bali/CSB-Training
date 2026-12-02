@@ -1,5 +1,6 @@
 package com.hackathon.leave.repo;
 
+import java.util.Collection;
 import java.util.List;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -15,6 +16,8 @@ import jakarta.persistence.LockModeType;
 public interface LeaveBalanceRepository extends JpaRepository<LeaveBalance, Long> {
 
     List<LeaveBalance> findByUserAndLeaveYearOrderByLeaveType(User user, int leaveYear);
+
+    List<LeaveBalance> findByUserInAndLeaveYearIn(Collection<User> users, Collection<Integer> years);
 
     /**
      * Locks all of one employee's balance rows for the year (always in the same order). Every operation that

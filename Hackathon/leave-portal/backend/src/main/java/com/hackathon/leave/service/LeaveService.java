@@ -5,11 +5,16 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -18,6 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
 import com.hackathon.leave.dto.BalanceResponse;
 import com.hackathon.leave.dto.LeaveResponse;
 import com.hackathon.leave.dto.LeaveSubmission;
+import com.hackathon.leave.dto.PendingSummary;
+import com.hackathon.leave.dto.ReviewContext;
 import com.hackathon.leave.dto.TypeOption;
 import com.hackathon.leave.entity.LeaveBalance;
 import com.hackathon.leave.entity.LeaveRequest;
@@ -44,6 +51,9 @@ public class LeaveService {
 
     private static final String ANY_STAFF = "hasAnyRole('EMPLOYEE','MANAGER')";
     private static final EnumSet<LeaveStatus> ACTIVE = EnumSet.of(LeaveStatus.PENDING, LeaveStatus.APPROVED);
+
+    private static final int DEFAULT_PAGE_SIZE = 20;
+    private static final int MAX_PAGE_SIZE = 100;
 
     private final LeaveRequestRepository requests;
     private final LeaveBalanceRepository balances;
@@ -101,6 +111,12 @@ public class LeaveService {
         if (end.isBefore(start)) {
             throw new FieldValidationException("endDate", "End date cannot be before the start date");
         }
+        int thisYear = LocalDate.now().getYear();
+        if (start.getYear() < thisYear - 1 || start.getYear() > thisYear + 1) {
+            // the same window the balance screen shows: every other year would silently get a fresh allowance of its own
+            throw new FieldValidationException("startDate",
+                    "Leave can be requested for " + (thisYear - 1) + " to " + (thisYear + 1) + " only");
+        }
         if (start.getYear() != end.getYear()) {
             throw new FieldValidationException("endDate",
                     "Leave must start and end in the same year. Please submit two requests");
@@ -130,14 +146,21 @@ public class LeaveService {
                         + " left: you asked for " + days + " day(s) but have " + Math.max(available, 0));
             }
         }
-        return LeaveResponse.from(requests.save(new LeaveRequest(user, type, start, end, days, dto.reason().trim())));
+        return respond(requests.save(new LeaveRequest(user, type, start, end, days, dto.reason().trim())));
     }
 
     @PreAuthorize(ANY_STAFF)
     @Transactional(readOnly = true)
     public List<LeaveResponse> myLeave(String username, LeaveStatus status, String type) {
-        return filter(requests.findByEmployeeOrderByStartDateDesc(findUser(username)), status, type, null).stream()
-                .map(LeaveResponse::from).collect(Collectors.toList());
+        return myLeave(username, status, type, null, null);
+    }
+
+    /** Latest dates first. Without page and size every match is returned. */
+    @PreAuthorize(ANY_STAFF)
+    @Transactional(readOnly = true)
+    public List<LeaveResponse> myLeave(String username, LeaveStatus status, String type, Integer page, Integer size) {
+        List<Long> ids = requests.mineIds(findUser(username).getId(), status, wantedType(type), pageOf(page, size));
+        return respond(inOrder(ids), false);
     }
 
     @PreAuthorize(ANY_STAFF)
@@ -151,7 +174,7 @@ public class LeaveService {
         LeaveRequest request = requests.findByIdForUpdate(id).orElseThrow();
 
         if (request.getStatus() == LeaveStatus.PENDING) {
-            request.cancel();
+            request.cancel(username);
         } else if (request.getStatus() == LeaveStatus.APPROVED) {
             if (!request.getStartDate().isAfter(LocalDate.now())) {
                 throw new BusinessRuleException("Leave that has already started cannot be cancelled");
@@ -160,12 +183,12 @@ public class LeaveService {
                 LeaveBalance balance = balanceOf(locked, request.getLeaveType());
                 balance.setUsed(Math.max(0, balance.getUsed() - request.getDays()));
             }
-            request.cancel();
+            request.cancel(username);
         } else {
             throw new InvalidStatusException("A " + request.getStatus().name().toLowerCase(Locale.ROOT)
                     + " request cannot be cancelled");
         }
-        return LeaveResponse.from(request);
+        return respond(request);
     }
 
     // ---------- manager ----------
@@ -173,8 +196,21 @@ public class LeaveService {
     @PreAuthorize("hasRole('MANAGER')")
     @Transactional(readOnly = true)
     public List<LeaveResponse> allLeave(LeaveStatus status, String type, String search) {
-        return filter(requests.findAllByOrderBySubmittedAtDesc(), status, type, search).stream()
-                .map(LeaveResponse::from).collect(Collectors.toList());
+        return allLeave(status, type, search, null, null);
+    }
+
+    /** Newest submission first. Pending rows carry what is needed to decide them. */
+    @PreAuthorize("hasRole('MANAGER')")
+    @Transactional(readOnly = true)
+    public List<LeaveResponse> allLeave(LeaveStatus status, String type, String search, Integer page, Integer size) {
+        List<Long> ids = requests.allIds(status, wantedType(type), likeTerm(search), pageOf(page, size));
+        return respond(inOrder(ids), true);
+    }
+
+    @PreAuthorize("hasRole('MANAGER')")
+    @Transactional(readOnly = true)
+    public PendingSummary pendingSummary(String managerUsername) {
+        return new PendingSummary(requests.countByStatusAndEmployeeUsernameNot(LeaveStatus.PENDING, managerUsername));
     }
 
     @PreAuthorize("hasRole('MANAGER')")
@@ -199,7 +235,7 @@ public class LeaveService {
             balance.setUsed(balance.getUsed() + request.getDays());
         }
         request.decide(LeaveStatus.APPROVED, managerUsername, clean(note));
-        return LeaveResponse.from(request);
+        return respond(request);
     }
 
     @PreAuthorize("hasRole('MANAGER')")
@@ -209,15 +245,14 @@ public class LeaveService {
         lockEmployee(findUserById(peek.getEmployeeId()), peek.getStartDate().getYear());
         LeaveRequest request = lockPending(id, managerUsername);
         request.decide(LeaveStatus.REJECTED, managerUsername, clean(note));
-        return LeaveResponse.from(request);
+        return respond(request);
     }
 
     /** Approved leave overlapping the month, for the team calendar. */
     @PreAuthorize("hasRole('MANAGER')")
     @Transactional(readOnly = true)
     public List<LeaveResponse> calendar(YearMonth month) {
-        return requests.findApprovedBetween(month.atDay(1), month.atEndOfMonth()).stream()
-                .map(LeaveResponse::from).collect(Collectors.toList());
+        return respond(requests.findApprovedBetween(month.atDay(1), month.atEndOfMonth()), false);
     }
 
     // ---------- helpers ----------
@@ -299,16 +334,88 @@ public class LeaveService {
         return (note == null || note.isBlank()) ? null : note.trim();
     }
 
-    private List<LeaveRequest> filter(List<LeaveRequest> all, LeaveStatus status, String type, String search) {
-        LeaveType wanted = (type == null || type.isBlank()) ? null : parseType(type);
-        String term = (search == null) ? "" : search.trim().toLowerCase(Locale.ROOT);
-        return all.stream()
-                .filter(r -> status == null || r.getStatus() == status)
-                .filter(r -> wanted == null || r.getLeaveType() == wanted)
-                .filter(r -> term.isEmpty()
-                        || r.getEmployee().getFullname().toLowerCase(Locale.ROOT).contains(term)
-                        || r.getEmployee().getUsername().toLowerCase(Locale.ROOT).contains(term)
-                        || r.getReason().toLowerCase(Locale.ROOT).contains(term))
+    private LeaveType wantedType(String type) {
+        return (type == null || type.isBlank()) ? null : parseType(type);
+    }
+
+    /** "50%_off" must be searched as written, so the LIKE wildcards are escaped. */
+    private static String likeTerm(String search) {
+        if (search == null || search.isBlank()) {
+            return null;
+        }
+        String escaped = search.trim().toLowerCase(Locale.ROOT).replace("!", "!!").replace("%", "!%").replace("_", "!_");
+        return "%" + escaped + "%";
+    }
+
+    private static Pageable pageOf(Integer page, Integer size) {
+        if (page == null && size == null) {
+            return Pageable.unpaged();
+        }
+        if (page != null && page < 0) {
+            throw new FieldValidationException("page", "Page starts at 0");
+        }
+        if (size != null && (size < 1 || size > MAX_PAGE_SIZE)) {
+            throw new FieldValidationException("size", "Size must be between 1 and " + MAX_PAGE_SIZE);
+        }
+        return PageRequest.of(page == null ? 0 : page, size == null ? DEFAULT_PAGE_SIZE : size);
+    }
+
+    private List<LeaveRequest> inOrder(List<Long> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, LeaveRequest> byId = requests.findByIdIn(ids).stream()
+                .collect(Collectors.toMap(LeaveRequest::getId, r -> r));
+        return ids.stream().map(byId::get).collect(Collectors.toList());
+    }
+
+    private LeaveResponse respond(LeaveRequest request) {
+        return respond(List.of(request), false).get(0);
+    }
+
+    private List<LeaveResponse> respond(List<LeaveRequest> rows, boolean forReview) {
+        List<String> deciders = rows.stream().map(LeaveRequest::getDecidedBy).filter(Objects::nonNull).distinct()
                 .collect(Collectors.toList());
+        Map<String, String> names = deciders.isEmpty() ? Map.of()
+                : users.findByUsernameIn(deciders).stream().collect(Collectors.toMap(User::getUsername, User::getFullname));
+        Map<Long, ReviewContext> context = forReview ? reviewContext(rows) : Map.of();
+        return rows.stream()
+                .map(r -> LeaveResponse.from(r, r.getDecidedBy() == null ? null : names.get(r.getDecidedBy()),
+                        context.get(r.getId())))
+                .collect(Collectors.toList());
+    }
+
+    /** Balances and overlapping approved leave for all pending rows at once: two queries, however long the list is. */
+    private Map<Long, ReviewContext> reviewContext(List<LeaveRequest> rows) {
+        List<LeaveRequest> pending = rows.stream().filter(r -> r.getStatus() == LeaveStatus.PENDING)
+                .collect(Collectors.toList());
+        if (pending.isEmpty()) {
+            return Map.of();
+        }
+        List<LeaveBalance> held = balances.findByUserInAndLeaveYearIn(
+                pending.stream().map(LeaveRequest::getEmployee).distinct().collect(Collectors.toList()),
+                pending.stream().map(r -> r.getStartDate().getYear()).distinct().collect(Collectors.toList()));
+        LocalDate from = pending.stream().map(LeaveRequest::getStartDate).min(LocalDate::compareTo).orElseThrow();
+        LocalDate to = pending.stream().map(LeaveRequest::getEndDate).max(LocalDate::compareTo).orElseThrow();
+        List<LeaveRequest> approved = requests.findApprovedBetween(from, to);
+
+        Map<Long, ReviewContext> result = new HashMap<>();
+        for (LeaveRequest r : pending) {
+            Integer remaining = null;
+            if (r.getLeaveType().isTracked()) {
+                remaining = held.stream()
+                        .filter(b -> b.getUser().getId().equals(r.getEmployee().getId())
+                                && b.getLeaveYear() == r.getStartDate().getYear() && b.getLeaveType() == r.getLeaveType())
+                        .findFirst().map(b -> b.getAllocated() - b.getUsed())
+                        .orElse(r.getLeaveType().getYearlyAllowance());   // no row yet: nothing used
+            }
+            List<ReviewContext.Away> away = approved.stream()
+                    .filter(o -> !o.getEmployee().getId().equals(r.getEmployee().getId())
+                            && o.overlaps(r.getStartDate(), r.getEndDate()))
+                    .map(o -> new ReviewContext.Away(o.getEmployee().getFullname(), o.getStartDate(), o.getEndDate()))
+                    .collect(Collectors.toList());
+            result.put(r.getId(), new ReviewContext(remaining, remaining == null ? null : remaining - r.getDays(), away));
+        }
+        return result;
     }
 }

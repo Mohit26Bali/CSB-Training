@@ -5,6 +5,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -13,17 +14,32 @@ import org.springframework.data.repository.query.Param;
 
 import com.hackathon.leave.entity.LeaveRequest;
 import com.hackathon.leave.entity.LeaveStatus;
+import com.hackathon.leave.entity.LeaveType;
 import com.hackathon.leave.entity.User;
 
 import jakarta.persistence.LockModeType;
 
 public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, Long> {
 
-    @EntityGraph(attributePaths = "employee")
-    List<LeaveRequest> findByEmployeeOrderByStartDateDesc(User employee);
+    /** One employee's request ids, latest dates first, filtered and paged in the database. */
+    @Query("select r.id from LeaveRequest r where r.employee.id = :employeeId "
+            + "and (:status is null or r.status = :status) and (:type is null or r.leaveType = :type) "
+            + "order by r.startDate desc, r.id desc")
+    List<Long> mineIds(@Param("employeeId") Long employeeId, @Param("status") LeaveStatus status,
+                       @Param("type") LeaveType type, Pageable page);
+
+    /** Everyone's request ids, newest submission first. term is a lower-case LIKE pattern with '!' as the escape, or null. */
+    @Query("select r.id from LeaveRequest r join r.employee e where (:status is null or r.status = :status) "
+            + "and (:type is null or r.leaveType = :type) and (:term is null or lower(e.fullname) like :term escape '!' "
+            + "or lower(e.username) like :term escape '!' or lower(r.reason) like :term escape '!') "
+            + "order by r.submittedAt desc, r.id desc")
+    List<Long> allIds(@Param("status") LeaveStatus status, @Param("type") LeaveType type, @Param("term") String term,
+                      Pageable page);
 
     @EntityGraph(attributePaths = "employee")
-    List<LeaveRequest> findAllByOrderBySubmittedAtDesc();
+    List<LeaveRequest> findByIdIn(Collection<Long> ids);
+
+    long countByStatusAndEmployeeUsernameNot(LeaveStatus status, String username);
 
     /** This employee's requests in the given statuses that touch the date range [from, to]. */
     @Query("select r from LeaveRequest r where r.employee = :employee and r.status in :statuses "

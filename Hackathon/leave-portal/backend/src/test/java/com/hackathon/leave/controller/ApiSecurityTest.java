@@ -168,4 +168,24 @@ class ApiSecurityTest {
                 .content("{\"username\":\"newbie\",\"password\":\"password1\",\"fullname\":\"New B\",\"role\":\"MANAGER\"}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.role").value("EMPLOYEE"));
     }
+
+    @Test
+    void healthIsPublic() throws Exception {
+        mvc.perform(get("/api/health")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"));
+    }
+
+    @Test
+    void theWaitingCountIsForManagersOnly() throws Exception {
+        mvc.perform(get("/api/manager/leave/summary").header("Authorization", employee)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/manager/leave/summary").header("Authorization", manager)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.pending").value(0));
+    }
+
+    @Test
+    void everyResponseCarriesARequestId() throws Exception {
+        MockMvc filtered = MockMvcBuilders.webAppContextSetup(context)
+                .addFilters(new com.hackathon.leave.security.RequestIdFilter()).apply(springSecurity()).build();
+        filtered.perform(get("/api/health"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().exists("X-Request-Id"));
+    }
 }

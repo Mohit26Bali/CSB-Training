@@ -61,6 +61,10 @@ public class LeaveRequest {
     @Column(length = 255)
     private String decisionNote;
 
+    private String cancelledBy;
+
+    private LocalDateTime cancelledAt;
+
     protected LeaveRequest() {
     }
 
@@ -82,8 +86,19 @@ public class LeaveRequest {
         this.decisionNote = note;
     }
 
-    public void cancel() {
+    /** An approval recorded earlier stays; this adds who withdrew the leave afterwards. */
+    public void cancel(String username) {
         this.status = LeaveStatus.CANCELLED;
+        this.cancelledBy = username;
+        this.cancelledAt = LocalDateTime.now();
+    }
+
+    public String getCancelledBy() {
+        return cancelledBy;
+    }
+
+    public LocalDateTime getCancelledAt() {
+        return cancelledAt;
     }
 
     public boolean overlaps(LocalDate from, LocalDate to) {

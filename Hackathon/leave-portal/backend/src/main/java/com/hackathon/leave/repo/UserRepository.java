@@ -13,4 +13,6 @@ public interface UserRepository extends JpaRepository<User, Long> {
     boolean existsByUsername(String username);
 
     long countByRole(com.hackathon.leave.entity.Role role);
+
+    java.util.List<User> findByUsernameIn(java.util.Collection<String> usernames);
 }

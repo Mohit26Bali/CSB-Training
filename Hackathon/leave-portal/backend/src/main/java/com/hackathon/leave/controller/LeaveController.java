@@ -51,8 +51,10 @@ public class LeaveController {
 
     @GetMapping("/my")
     public List<LeaveResponse> mine(@RequestParam(required = false) LeaveStatus status,
-                                    @RequestParam(required = false) String type, Authentication authentication) {
-        return service.myLeave(authentication.getName(), status, type);
+                                    @RequestParam(required = false) String type,
+                                    @RequestParam(required = false) Integer page,
+                                    @RequestParam(required = false) Integer size, Authentication authentication) {
+        return service.myLeave(authentication.getName(), status, type, page, size);
     }
 
     @DeleteMapping("/{id}")
