@@ -63,6 +63,12 @@ Date: 2026-12-07. Commits (local): `d5ce610` Phases 0 and 1 (backend), then the 
 * The browser test sets the bays to 30 in its own in-memory database so seeded full days do not interfere. The demo data uses 5.
 * **Deleted:** `public/banner/*.jpg` and `src/look.ts`. The front end is detached from `tools/apply_look.py`.
 
-## 5. What Phase 3 needs
+## 5. Decision: Phases 3 and 4 skipped
 
-Q1 (a limit per customer) and Q2 (what happens to a vehicle that does not arrive) matter most.
+On 2026-12-07 the owner closed the project after Phases 0 to 2. Phase 3 (a limit per customer, no-shows, opening days and hours, bill limits, ownership of registration numbers, rescheduling, notifications) and Phase 4 (migrations, cookie sign-in, Docker and automated builds, registration rate limit) were **not** built. They are listed as known limitations in the README.
+
+Still the owner's to do: check the new nullable `service_name` column on an existing MySQL database, and push.
+
+## 6. If the work is picked up again
+
+Start with Q1 (a limit per customer) and Q2 (what happens to a vehicle that does not arrive).

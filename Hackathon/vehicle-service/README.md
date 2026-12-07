@@ -167,14 +167,21 @@ and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `
 
 ## Known limitations
 
-- No time slots inside a day: a booking takes whole days from a shared pool of bays.
-- No payments or invoices; the final bill is a number entered by the garage, with no limit against the estimate and no customer approval.
-- No opening days or hours: Sundays and any hour of the same day can be booked.
+The project is closed after Phases 0 to 2 of the review in `docs/review`. Phases 3 and 4 were **skipped** (decided 2026-12-07), so these remain.
+
+**Features that would need business decisions (Phase 3):**
+
 - A customer can register any number of vehicles and fill every bay; there is no limit per customer.
 - A vehicle that does not arrive stays "Booked" (the schedule flags it as not arrived); there is no no-show state or automatic release.
-- A late job holds its bay for today only: when it will finish is not known, so later days are not blocked.
+- No opening days or hours: Sundays and any hour of the same day can be booked. There are no time slots inside a day.
+- No payments or invoices; the final bill is a number entered by the garage, with no limit against the estimate and no customer approval.
 - Whoever registers a registration number first owns it; ownership is not checked and a vehicle cannot be transferred or edited.
-- No reschedule and no notifications. Registration has no rate limit.
+- No reschedule and no notifications. Bays are one shared pool, not tied to vehicle kinds or several centers.
+- A late job holds its bay for today only: when it will finish is not known, so later days are not blocked.
+
+**Quality work not done (Phase 4):**
+
 - Tables are managed by Hibernate (`ddl-auto=update`); there are no migrations, and the new `service_name` column and indexes have only been exercised on H2.
-- Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.
+- Login throttling is in memory, so it resets on restart; registration has no rate limit.
+- No Docker setup and no automated builds.
