@@ -18,6 +18,7 @@ import com.hackathon.library.dto.BookBody;
 import com.hackathon.library.dto.BookResponse;
 import com.hackathon.library.dto.LibraryDashboard;
 import com.hackathon.library.dto.LoanResponse;
+import com.hackathon.library.dto.ReasonBody;
 import com.hackathon.library.entity.LoanStatus;
 import com.hackathon.library.service.LibraryService;
 
@@ -34,13 +35,21 @@ public class LibrarianController {
     }
 
     @GetMapping("/loans")
-    public List<LoanResponse> loans(@RequestParam(required = false) LoanStatus status, @RequestParam(required = false) String search) {
-        return library.allLoans(status, search);
+    public List<LoanResponse> loans(@RequestParam(required = false) LoanStatus status, @RequestParam(required = false) String search,
+                                    @RequestParam(defaultValue = "false") boolean overdueOnly, @RequestParam(defaultValue = "false") boolean oldestFirst,
+                                    @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
+        return library.allLoans(status, search, overdueOnly, oldestFirst, page, size);
     }
 
     @PutMapping("/loans/{id}/issue")
     public LoanResponse issue(@PathVariable Long id, Authentication authentication) {
         return library.issue(id, authentication.getName());
+    }
+
+    /** The desk releases a reservation; the member sees the optional reason. */
+    @PutMapping("/loans/{id}/cancel")
+    public LoanResponse cancel(@PathVariable Long id, @Valid @RequestBody(required = false) ReasonBody body, Authentication authentication) {
+        return library.cancelAtDesk(id, authentication.getName(), body == null ? null : body.reason());
     }
 
     @PutMapping("/loans/{id}/return")

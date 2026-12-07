@@ -261,11 +261,11 @@ class LibraryServiceTest {
     @Test
     void librarianAddsBooksWithValidatedUniqueIsbn() {
         loginAs("lib", Role.LIBRARIAN);
-        BookResponse created = library.createBook(new BookBody(" Dune Messiah ", "Frank Herbert", "978-0-441-17269-5", "Fiction", " ", 1969, 2));
-        assertEquals("9780441172695", created.isbn());
+        BookResponse created = library.createBook(new BookBody(" Dune Messiah ", "Frank Herbert", "978-0-441-17269-6", "Fiction", " ", 1969, 2));
+        assertEquals("9780441172696", created.isbn());
         assertEquals(2, created.availableCopies());
         FieldValidationException dup = assertThrows(FieldValidationException.class,
-                () -> library.createBook(new BookBody("Copy", "x", "9780441172695", "Fiction", null, null, 1)));
+                () -> library.createBook(new BookBody("Copy", "x", "9780441172696", "Fiction", null, null, 1)));
         assertEquals("isbn", dup.getField());
         assertThrows(FieldValidationException.class, () -> library.createBook(new BookBody("Bad", "x", "12345", "Fiction", null, null, 1)));
     }

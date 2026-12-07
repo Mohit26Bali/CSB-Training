@@ -1,5 +1,6 @@
 package com.hackathon.library.config;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -102,8 +103,10 @@ public class DataInitializer implements CommandLineRunner {
     private final BookRepository books;
     private final LoanRepository loans;
     private final PasswordEncoder encoder;
+    private final Clock clock;
 
-    public DataInitializer(UserRepository users, BookRepository books, LoanRepository loans, PasswordEncoder encoder) {
+    public DataInitializer(UserRepository users, BookRepository books, LoanRepository loans, PasswordEncoder encoder, Clock clock) {
+        this.clock = clock;
         this.users = users;
         this.books = books;
         this.loans = loans;
@@ -150,8 +153,8 @@ public class DataInitializer implements CommandLineRunner {
 
     private void seedLoans(List<Book> catalogue) {
         Random random = new Random(16);
-        LocalDate today = LocalDate.now();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDate today = LocalDate.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         List<User> members = MEMBERS.stream().map(m -> users.findByUsername(m[0]).orElseThrow()).toList();
         Map<Long, Integer> held = new HashMap<>(); // copies currently held per book
         Map<Long, Set<Long>> holders = new HashMap<>(); // members holding each book, to avoid duplicates

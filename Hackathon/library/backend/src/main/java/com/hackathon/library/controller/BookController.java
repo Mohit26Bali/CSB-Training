@@ -35,8 +35,10 @@ public class BookController {
 
     @GetMapping("/books")
     public List<BookResponse> search(@RequestParam(required = false) String search, @RequestParam(required = false) String category,
-                                     @RequestParam(defaultValue = "false") boolean availableOnly, Authentication authentication) {
-        return library.search(authentication.getName(), search, category, availableOnly);
+                                     @RequestParam(defaultValue = "false") boolean availableOnly,
+                                     @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
+                                     Authentication authentication) {
+        return library.search(authentication.getName(), search, category, availableOnly, page, size);
     }
 
     @GetMapping("/books/categories")
@@ -50,8 +52,10 @@ public class BookController {
     }
 
     @GetMapping("/loans/my")
-    public List<LoanResponse> mine(@RequestParam(required = false) LoanStatus status, Authentication authentication) {
-        return library.myLoans(authentication.getName(), status);
+    public List<LoanResponse> mine(@RequestParam(required = false) LoanStatus status, @RequestParam(required = false) String scope,
+                                   @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
+                                   Authentication authentication) {
+        return library.myLoans(authentication.getName(), status, scope, page, size);
     }
 
     @DeleteMapping("/loans/{id}")
