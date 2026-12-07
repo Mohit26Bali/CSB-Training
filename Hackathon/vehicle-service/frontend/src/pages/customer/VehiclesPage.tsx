@@ -4,9 +4,11 @@ import { Link } from 'react-router-dom'
 import { ApiError, errorMessage } from '../../api/client'
 import { customerApi } from '../../api/endpoints'
 import type { Vehicle, VehicleInput } from '../../api/types'
-import { Plate, VehiclePhoto } from '../../components/VehiclePhoto'
+import { HistoryModal } from '../../components/HistoryModal'
 import { useToast } from '../../components/Toast'
-import { Button, ConfirmDialog, EmptyState, ErrorState, Field, formatDay, formatMoney, LoadingState, Modal, PageHeader, SelectField, statusLabel } from '../../components/ui'
+import { Button, EmptyState, ErrorState, Field, LoadingState, Modal, PageHeader, Plate, SelectField } from '../../components/ui'
+import { VehiclePhoto } from '../../components/VehiclePhoto'
+import { formatDay, plural, statusLabel } from '../../format'
 
 export function VehiclesPage() {
   const list = useQuery({ queryKey: ['vehicles'], queryFn: customerApi.vehicles })
@@ -22,34 +24,29 @@ export function VehiclesPage() {
       ) : list.isError ? (
         <ErrorState message={errorMessage(list.error)} onRetry={() => list.refetch()} />
       ) : list.data.length === 0 ? (
-        <EmptyState title="No vehicles yet" hint="Add your car or bike to book a service." action={<Button onClick={() => setAdding(true)}>Add a vehicle</Button>} />
+        <EmptyState title="No vehicles yet" hint="Add your car or bike to book a service." />
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <ul className="grid gap-4 md:grid-cols-2">
           {list.data.map((v) => (
-            <li key={v.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-              <VehiclePhoto type={v.type} id={v.id} className="h-36 w-full" />
-              <div className="space-y-3 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <Plate number={v.number} />
-                  <span className="text-xs font-medium text-slate-500">{statusLabel(v.type)}</span>
-                </div>
-                <div>
-                  <h2 className="font-semibold text-slate-900">
-                    {v.make} {v.model}
-                  </h2>
-                  <p className="text-sm text-slate-600">
-                    {v.year} · {v.completedServices} service{v.completedServices === 1 ? '' : 's'} done
-                  </p>
-                  <p className="text-sm text-slate-600">{v.nextService ? `Next service: ${formatDay(v.nextService)}` : 'No service booked'}</p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Link to={`/book?vehicle=${v.id}`}>
-                    <Button small>Book a service</Button>
+            <li key={v.id} className="card flex flex-col sm:flex-row">
+              <VehiclePhoto type={v.type} id={v.id} className="h-36 w-full sm:h-auto sm:w-36 sm:shrink-0" />
+              <div className="min-w-0 flex-1 space-y-1 p-4">
+                <Plate number={v.number} />
+                <h2 className="font-display text-xl font-medium">
+                  {v.make} {v.model}
+                </h2>
+                <p className="text-muted">
+                  {statusLabel(v.type)}, {v.year}. {plural(v.completedServices, 'service')} done.
+                </p>
+                <p className="font-medium">{v.nextService ? `Next service: ${formatDay(v.nextService)}` : 'No service booked'}</p>
+                <div className="flex flex-wrap gap-2 pt-2">
+                  <Link to={`/book?vehicle=${v.id}`} className="btn btn-primary btn-compact" aria-label={`Book a service for ${v.number}`}>
+                    Book a service
                   </Link>
-                  <Button small variant="secondary" onClick={() => setViewing(v)}>
+                  <Button compact variant="secondary" onClick={() => setViewing(v)} aria-label={`History of ${v.number}`}>
                     History
                   </Button>
-                  <Button small variant="secondary" onClick={() => setRemoving(v)}>
+                  <Button compact variant="secondary" onClick={() => setRemoving(v)} aria-label={`Remove ${v.number}`}>
                     Remove
                   </Button>
                 </div>
@@ -59,8 +56,8 @@ export function VehiclesPage() {
         </ul>
       )}
       {adding && <AddVehicleModal onClose={() => setAdding(false)} />}
-      {viewing && <HistoryModal vehicle={viewing} onClose={() => setViewing(null)} />}
-      {removing && <RemoveDialog vehicle={removing} onClose={() => setRemoving(null)} />}
+      {viewing && <HistoryModal title={`Service history: ${viewing.number}`} queryKey={['vehicles', viewing.id, 'history']} load={() => customerApi.history(viewing.id)} onClose={() => setViewing(null)} />}
+      {removing && <RemoveModal vehicle={removing} onClose={() => setRemoving(null)} />}
     </>
   )
 }
@@ -71,6 +68,7 @@ function AddVehicleModal({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState<VehicleInput>({ number: '', type: '', make: '', model: '', year: '' })
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
+  const [nextYear] = useState(() => new Date().getFullYear() + 1)
 
   const save = useMutation({
     mutationFn: () => customerApi.addVehicle(form),
@@ -102,11 +100,11 @@ function AddVehicleModal({ onClose }: { onClose: () => void }) {
     <Modal title="Add a vehicle" onClose={onClose}>
       <form onSubmit={submit} noValidate className="space-y-4">
         {formError && (
-          <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+          <p role="alert" className="border border-bad bg-bad-soft p-3 font-medium text-bad">
             {formError}
           </p>
         )}
-        <Field label="Registration number" placeholder="MH12AB1234" maxLength={15} value={form.number} onChange={set('number')} error={fieldErrors.number} hint="Each number can be registered once" />
+        <Field label="Registration number" placeholder="MH12AB1234" maxLength={15} value={form.number} onChange={set('number')} error={fieldErrors.number} hint="Like MH12AB1234, or 22BH1234AA for a Bharat-series plate" />
         <SelectField label="Kind of vehicle" value={form.type} onChange={set('type')} error={fieldErrors.type}>
           <option value="">Choose…</option>
           <option value="CAR">Car</option>
@@ -114,17 +112,17 @@ function AddVehicleModal({ onClose }: { onClose: () => void }) {
           <option value="BIKE">Bike or scooter</option>
           <option value="VAN">Van</option>
         </SelectField>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Make" placeholder="Maruti Suzuki" maxLength={40} value={form.make} onChange={set('make')} error={fieldErrors.make} />
           <Field label="Model" placeholder="Swift" maxLength={40} value={form.model} onChange={set('model')} error={fieldErrors.model} />
         </div>
-        <Field label="Year" type="number" min={1990} placeholder="2020" value={form.year} onChange={set('year')} error={fieldErrors.year} />
-        <div className="flex justify-end gap-2 pt-2">
+        <Field label="Year" type="number" min={1990} max={nextYear} placeholder="2020" value={form.year} onChange={set('year')} error={fieldErrors.year} />
+        <div className="flex flex-wrap justify-end gap-3 pt-2">
           <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
-            Cancel
+            Back
           </Button>
           <Button type="submit" loading={save.isPending}>
-            Add vehicle
+            Save vehicle
           </Button>
         </div>
       </form>
@@ -132,35 +130,7 @@ function AddVehicleModal({ onClose }: { onClose: () => void }) {
   )
 }
 
-function HistoryModal({ vehicle, onClose }: { vehicle: Vehicle; onClose: () => void }) {
-  const history = useQuery({ queryKey: ['vehicles', vehicle.id, 'history'], queryFn: () => customerApi.history(vehicle.id) })
-  return (
-    <Modal title={`Service history · ${vehicle.number}`} onClose={onClose}>
-      {history.isPending ? (
-        <LoadingState />
-      ) : history.isError ? (
-        <ErrorState message={errorMessage(history.error)} />
-      ) : history.data.length === 0 ? (
-        <p className="text-sm text-slate-600">No finished services yet.</p>
-      ) : (
-        <ul className="divide-y divide-slate-100">
-          {history.data.map((b) => (
-            <li key={b.id} className="py-3">
-              <div className="flex items-baseline justify-between gap-3">
-                <p className="font-medium text-slate-900">{b.serviceName}</p>
-                <p className="text-sm font-semibold text-slate-900">{formatMoney(b.finalCost ?? b.estimatedCost)}</p>
-              </div>
-              <p className="text-sm text-slate-600">{formatDay(b.startDate)}</p>
-              {b.workNotes && <p className="mt-1 text-xs text-slate-500">{b.workNotes}</p>}
-            </li>
-          ))}
-        </ul>
-      )}
-    </Modal>
-  )
-}
-
-function RemoveDialog({ vehicle, onClose }: { vehicle: Vehicle; onClose: () => void }) {
+function RemoveModal({ vehicle, onClose }: { vehicle: Vehicle; onClose: () => void }) {
   const toast = useToast()
   const queryClient = useQueryClient()
   const remove = useMutation({
@@ -176,14 +146,16 @@ function RemoveDialog({ vehicle, onClose }: { vehicle: Vehicle; onClose: () => v
     },
   })
   return (
-    <ConfirmDialog
-      title={`Remove ${vehicle.number}?`}
-      message="A vehicle that has service bookings cannot be removed."
-      confirmLabel="Remove"
-      danger
-      loading={remove.isPending}
-      onConfirm={() => remove.mutate()}
-      onCancel={onClose}
-    />
+    <Modal title={`Remove ${vehicle.number}?`} onClose={onClose} dismissOnBackdrop>
+      <p className="text-muted">A vehicle that has service bookings cannot be removed.</p>
+      <div className="mt-5 flex flex-wrap justify-end gap-3">
+        <Button variant="secondary" onClick={onClose} disabled={remove.isPending}>
+          Keep it
+        </Button>
+        <Button variant="danger" loading={remove.isPending} onClick={() => remove.mutate()}>
+          Remove vehicle
+        </Button>
+      </div>
+    </Modal>
   )
 }

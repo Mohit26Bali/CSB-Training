@@ -34,23 +34,24 @@ Without the profile the app needs `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET`,
 
 ## Features
 
-- **Customer:** register vehicles (number, kind, make, model, year), pick a service with its estimated cost for that kind of vehicle, choose a day from a strip that shows free bays, book, follow upcoming and previous bookings with a progress tracker, cancel while still booked, and see each vehicle's service history.
-- **Service center:** a schedule with filters (status, day, text) and one-click Start, Complete (with the final bill and work notes) and Cancel (with a reason); vehicle search by number, make, model or owner with history; management of services and the number of bays; a dashboard with bays in use, arrivals, revenue, a 14-day load chart and the most booked services.
+- **Customer:** register vehicles (number, kind, make, model, year), pick a service with its estimated cost for that kind of vehicle, choose a day from a calendar of the next 60 days that shows the free bays, book, follow upcoming and previous bookings with a progress tracker, cancel while still booked, and see each vehicle's service history.
+- **Service center:** a schedule that opens on **today** (in service, arriving today, not arrived), with upcoming, history and all, filters by day and text, paging, and one-click Start, Complete (with the final bill and work notes) and Cancel (with a reason); vehicle search by number, make, model or owner with history; management of services and the number of bays; a dashboard with bays in use, arrivals, revenue, a 14-day load chart and the most booked services.
 - Service history, estimated cost and vehicle search (the case's bonus features).
 
 ## Business rules
 
 | Rule | Result |
 |---|---|
-| The vehicle number is unique (MH12AB1234; spaces, dashes and case are ignored) and must be in a valid format | `400` field error on `number` |
+| The vehicle number is unique (MH12AB1234 or the Bharat series 22BH1234AA; spaces, dashes and case are ignored) and must be in a valid format; the model year cannot be later than next year | `400` field error on `number` or `year` |
 | The service date cannot be in the past and at most 90 days ahead | `400` field error on `serviceDate` |
 | A vehicle cannot have overlapping bookings (a two-day service blocks both days) | `409` |
-| Each day has a limited number of bays; a full day cannot be booked | `409` |
+| Each day has a limited number of bays; a full day cannot be booked. A vehicle still in service after its last planned day **keeps its bay for today** until it is completed | `409` |
+| A booking keeps the service name, length and estimate it was made with, whatever happens to the service afterwards | none |
 | Only the owner books or cancels for a vehicle; only the owner or the garage reads its history | `403` |
 | Only the service admin changes status: BOOKED to IN_SERVICE (not before the service day) to COMPLETED | `403` / `400` / `409` |
 | A customer can cancel only while BOOKED; the garage must give a reason when it cancels | `409` / `400` |
 | Final cost cannot be negative; when left empty the estimate is billed | `400` |
-| A vehicle with bookings cannot be removed; a switched-off service cannot be booked; bays cannot drop below what is already booked | `400` |
+| A vehicle with bookings cannot be removed; a switched-off service cannot be booked; bays cannot drop below what is booked on **any** coming day | `400` |
 
 **Concurrency:** every booking, start, completion, cancellation and service edit first takes a row lock on the service center (under `READ_COMMITTED`, before the booking is loaded), so two customers cannot take the last bay, a double click makes one booking, and a customer cancelling while the garage starts the job ends in exactly one consistent state. The tests check all three with parallel threads.
 
@@ -73,13 +74,15 @@ All endpoints except login and register need `Authorization: Bearer <token>`.
 | DELETE | /api/vehicles/{id} | CUSTOMER | Remove a vehicle without bookings |
 | GET | /api/vehicles/{id}/history | CUSTOMER | Finished services of an own vehicle |
 | POST | /api/bookings | CUSTOMER | Book `{vehicleId, serviceTypeId, serviceDate, notes?}` |
-| GET | /api/bookings/my?scope=upcoming|previous | CUSTOMER | Own bookings |
-| DELETE | /api/bookings/{id}?reason= | CUSTOMER | Cancel while BOOKED |
-| GET | /api/admin/bookings?status=&date=&search= | SERVICE_ADMIN | The schedule |
+| GET | /api/bookings/my?scope=upcoming\|previous&page=&size= | CUSTOMER | Own bookings. In service counts as upcoming. `page` (from 0) and `size` (1 to 100) are optional and need a scope; without them every match is returned |
+| POST | /api/bookings/{id}/cancel | CUSTOMER | Cancel while BOOKED, `{reason?}` in the body |
+| DELETE | /api/bookings/{id}?reason= | CUSTOMER | The same, with the reason in the URL (kept for older clients) |
+| GET | /api/health | public | `{"status":"UP"}` |
+| GET | /api/admin/bookings?view=&status=&date=&search=&page=&size= | SERVICE_ADMIN | The schedule. `view`: `today`, `upcoming`, `history` or `all` (default). Responses carry `late` and `missed` flags |
 | PUT | /api/admin/bookings/{id}/start | SERVICE_ADMIN | BOOKED to IN_SERVICE |
 | PUT | /api/admin/bookings/{id}/complete | SERVICE_ADMIN | IN_SERVICE to COMPLETED `{finalCost?, workNotes?}` |
 | PUT | /api/admin/bookings/{id}/cancel | SERVICE_ADMIN | Cancel with a reason `{reason}` |
-| GET | /api/admin/vehicles?search= | SERVICE_ADMIN | Search all vehicles |
+| GET | /api/admin/vehicles?search=&page=&size= | SERVICE_ADMIN | Search all vehicles |
 | GET | /api/admin/vehicles/{id}/history | SERVICE_ADMIN | Finished services of any vehicle |
 | GET/POST/PUT | /api/admin/services | SERVICE_ADMIN | Manage the service catalogue |
 | GET/PUT | /api/admin/bays | SERVICE_ADMIN | Read or change the number of bays |
@@ -107,7 +110,8 @@ backend/src/main/java/com/hackathon/vehicle
 ├── entity        User, Vehicle, ServiceType, ServiceBooking, Center, Role, VehicleType, BookingStatus
 ├── dto           requests and responses, ErrorResponse
 └── exception     GlobalExceptionHandler and the business exceptions
-frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav, demo accounts)
+frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav) · index.css (design tokens)
+                  devAccounts.ts (demo logins, development builds only)
 ```
 
 Controllers handle HTTP only, services hold the business rules, repositories only query.
@@ -117,7 +121,7 @@ Data processing in the services uses Java Streams. Tables are created by Hiberna
 
 ```bash
 cd backend
-./mvnw test        # 38 tests on in-memory H2 (no MySQL needed): vehicle rules, catalogue pricing, date rules, overlaps, full days, status flow, cancellations, history, search, service and bay management, dashboard, roles, parallel bookings
+./mvnw test        # 49 tests on in-memory H2 (no MySQL needed): vehicle rules, catalogue pricing, date rules, overlaps, full days, status flow, cancellations, history, search, service and bay management, dashboard, roles, parallel bookings
 ```
 
 API walkthrough with the Postman CLI (backend must be running; the run is repeatable):
@@ -128,11 +132,33 @@ postman collection run docs/postman/Vehicle.postman_collection.json
 
 It runs 71 requests (112 assertions). It registers a fresh customer with random vehicle numbers and books days about two months ahead, so it can be run many times. You can also import the file into the Postman app.
 
+Front end:
+
+```bash
+cd frontend
+npm test           # 5 unit tests: picking days that fit a service, dates, money
+npm run e2e        # 30 browser tests (below)
+npm run lint
+npm run build      # type-check and production build
+```
+
+**Browser tests** (`frontend/e2e`, Playwright, using the Edge or Chrome already on your machine; set `PW_CHANNEL=chrome` for Chrome).
+`npm run e2e` starts its own backend on in-memory H2 with the demo data (no MySQL, no credentials) and the Vite dev server, so ports
+8102 and 5102 must be free. It covers booking and cancelling, the vehicle form, a double booking, a vehicle from arrival to the final
+bill, cancelling with a reason, the bay limit, renaming a service, paging, layout at 390, 768, 1024 and 1440 px (no sideways scroll,
+nothing under 44 px to tap), accessibility (axe, WCAG 2.2 AA, light and dark) and dialog and keyboard use.
+
 ## Configuration
 
 Environment variables override the defaults in `application.properties`:
 `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET` (32+ characters) are required: the app names any that is missing and stops. The `dev`
 profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data).
+
+## Front-end design
+
+**This project's front end is hand-built.** Do not run `../tools/apply_look.py` or `apply_theme.py` on it: they would overwrite the design
+with the generator's template look. Colours are semantic tokens in `src/index.css`; fonts are bundled; controls are at least 44 px;
+dialogs keep focus inside, and forms do not close on a stray click.
 
 ## Images
 
@@ -142,7 +168,13 @@ and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `
 ## Known limitations
 
 - No time slots inside a day: a booking takes whole days from a shared pool of bays.
-- No payments or invoices; the final bill is a number entered by the garage.
-- The schedule and vehicle search are filtered in memory (Java Streams), which suits one workshop but would need paging for a chain.
+- No payments or invoices; the final bill is a number entered by the garage, with no limit against the estimate and no customer approval.
+- No opening days or hours: Sundays and any hour of the same day can be booked.
+- A customer can register any number of vehicles and fill every bay; there is no limit per customer.
+- A vehicle that does not arrive stays "Booked" (the schedule flags it as not arrived); there is no no-show state or automatic release.
+- A late job holds its bay for today only: when it will finish is not known, so later days are not blocked.
+- Whoever registers a registration number first owns it; ownership is not checked and a vehicle cannot be transferred or edited.
+- No reschedule and no notifications. Registration has no rate limit.
+- Tables are managed by Hibernate (`ddl-auto=update`); there are no migrations, and the new `service_name` column and indexes have only been exercised on H2.
 - Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.

@@ -92,6 +92,10 @@ export interface Booking {
   cancelReason: string | null
   canCancel: boolean
   canStart: boolean
+  /** still in the workshop after its planned last day */
+  late: boolean
+  /** the service day passed without the work starting */
+  missed: boolean
 }
 
 export interface BookingInput {
@@ -111,4 +115,6 @@ export interface Dashboard {
   revenueThisMonth: number
   topServices: { service: string; count: number }[]
   load: DayLoad[]
+  lateJobs: number
+  missedArrivals: number
 }

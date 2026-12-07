@@ -4,7 +4,8 @@ import { ApiError, errorMessage } from '../../api/client'
 import { adminApi } from '../../api/endpoints'
 import type { ServiceInput, ServiceType } from '../../api/types'
 import { useToast } from '../../components/Toast'
-import { Button, EmptyState, ErrorState, Field, formatMoney, LoadingState, Modal, PageHeader, StatusBadge, TextAreaField } from '../../components/ui'
+import { Button, EmptyState, ErrorState, Field, LoadingState, Modal, PageHeader, StatusBadge, Switch, TextAreaField } from '../../components/ui'
+import { formatMoney, plural } from '../../format'
 
 export function ServicesAdminPage() {
   const [editing, setEditing] = useState<ServiceType | 'new' | null>(null)
@@ -19,25 +20,23 @@ export function ServicesAdminPage() {
       ) : list.isError ? (
         <ErrorState message={errorMessage(list.error)} onRetry={() => list.refetch()} />
       ) : list.data.length === 0 ? (
-        <EmptyState title="No services yet" action={<Button onClick={() => setEditing('new')}>Add a service</Button>} />
+        <EmptyState title="No services yet" />
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <ul className="card divide-y divide-line">
           {list.data.map((s) => (
-            <li key={s.id} className={`rounded-xl border bg-white p-4 shadow-sm ${s.active ? 'border-slate-200' : 'border-amber-300'}`}>
-              <div className="flex items-baseline justify-between gap-2">
-                <h2 className="font-semibold text-slate-900">{s.name}</h2>
-                <span className="text-sm font-semibold text-slate-900">{formatMoney(s.basePrice)}</span>
+            <li key={s.id} className="flex flex-wrap items-center gap-4 p-4">
+              <div className="min-w-0 flex-1 basis-60">
+                <h2 className="flex flex-wrap items-center gap-3 text-lg font-semibold">
+                  {s.name} <StatusBadge status={s.active ? 'ACTIVE' : 'OFF'} label={s.active ? 'Offered' : 'Switched off'} />
+                </h2>
+                <p className="text-muted">{s.description}</p>
               </div>
-              <p className="mt-1 text-sm text-slate-600">{s.description}</p>
-              <p className="mt-2 text-xs font-medium text-brand-700">
-                {s.durationDays} day{s.durationDays === 1 ? '' : 's'}
+              <p className="font-semibold">
+                {formatMoney(s.basePrice)} · {plural(s.durationDays, 'day')}
               </p>
-              <div className="mt-3 flex items-center justify-between">
-                <StatusBadge status={s.active ? 'ACTIVE' : 'CLOSED'} />
-                <Button small variant="secondary" onClick={() => setEditing(s)}>
-                  Edit
-                </Button>
-              </div>
+              <Button compact variant="secondary" onClick={() => setEditing(s)} aria-label={`Edit ${s.name}`}>
+                Edit
+              </Button>
             </li>
           ))}
         </ul>
@@ -58,7 +57,7 @@ function BaysCard() {
   const save = useMutation({
     mutationFn: () => adminApi.setBays(value ?? ''),
     onSuccess: (r) => {
-      toast.success(`The workshop now has ${r.bays} bays`)
+      toast.success(`The workshop now has ${plural(r.bays, 'bay')}`)
       setValue(null)
       setError(undefined)
       queryClient.invalidateQueries()
@@ -69,19 +68,19 @@ function BaysCard() {
   return (
     <form
       noValidate
+      aria-label="Service bays"
       onSubmit={(e: FormEvent) => {
         e.preventDefault()
         save.mutate()
       }}
-      className="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+      className="card mb-6 flex flex-wrap items-start gap-3 p-4"
     >
-      <div className="w-40">
-        <Field label="Service bays" type="number" min={1} max={30} value={value ?? bays ?? ''} onChange={(e) => setValue(e.target.value)} error={error} />
+      <div className="w-72 max-w-full">
+        <Field label="Service bays" type="number" min={1} max={30} value={value ?? bays ?? ''} onChange={(e) => setValue(e.target.value)} error={error} hint="Vehicles the workshop can hold in one day" />
       </div>
-      <Button type="submit" small loading={save.isPending} disabled={value === null || Number(value) === bays}>
-        Update
+      <Button type="submit" className="mt-[1.625rem]" loading={save.isPending} disabled={value === null || Number(value) === bays}>
+        Update bays
       </Button>
-      <p className="text-sm text-slate-600">This many vehicles can be in the workshop on one day.</p>
     </form>
   )
 }
@@ -129,23 +128,24 @@ function ServiceModal({ service, onClose }: { service: ServiceType | null; onClo
     <Modal title={service ? `Edit ${service.name}` : 'New service'} onClose={onClose}>
       <form onSubmit={submit} noValidate className="space-y-4">
         {formError && (
-          <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+          <p role="alert" className="border border-bad bg-bad-soft p-3 font-medium text-bad">
             {formError}
           </p>
         )}
+        {service && <p className="text-muted">Bookings already made keep their name, length and estimate.</p>}
         <Field label="Name" maxLength={60} value={form.name} onChange={set('name')} error={fieldErrors.name} />
         <TextAreaField label="Description" rows={2} maxLength={300} value={form.description} onChange={set('description')} error={fieldErrors.description} />
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Days in the workshop" type="number" min={1} max={5} value={form.durationDays} onChange={set('durationDays')} error={fieldErrors.durationDays} />
           <Field label="Price for a car (₹)" type="number" min={100} value={form.basePrice} onChange={set('basePrice')} error={fieldErrors.basePrice} hint="Bikes pay less, SUVs and vans more" />
         </div>
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input type="checkbox" checked={form.active} onChange={(e) => setForm((f) => ({ ...f, active: e.target.checked }))} />
-          Offered to customers
-        </label>
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="flex items-center gap-2">
+          <Switch checked={form.active} onChange={(active) => setForm((f) => ({ ...f, active }))} label="Offered to customers" />
+          <span aria-hidden="true">Offered to customers</span>
+        </div>
+        <div className="flex flex-wrap justify-end gap-3 pt-2">
           <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
-            Cancel
+            Back
           </Button>
           <Button type="submit" loading={save.isPending}>
             {service ? 'Save changes' : 'Add service'}
