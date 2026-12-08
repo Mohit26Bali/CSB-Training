@@ -50,13 +50,33 @@ public class Event {
     @Column(nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 
+    /** Why the event was cancelled, shown to the people who had registered. */
+    @Column(length = 300)
+    private String cancelReason;
+
+    private LocalDateTime cancelledAt;
+
+    /** The original start time and venue, kept when a published event with registrations is moved. Null when it was never moved. */
+    private LocalDateTime previousStartsAt;
+
+    @Column(length = 120)
+    private String previousVenue;
+
+    private LocalDateTime changedAt;
+
     protected Event() {
     }
 
     public Event(String title, String category, String venue, String description, LocalDateTime startsAt,
                  LocalDateTime endsAt, int capacity, String createdBy) {
+        this(title, category, venue, description, startsAt, endsAt, capacity, createdBy, LocalDateTime.now());
+    }
+
+    public Event(String title, String category, String venue, String description, LocalDateTime startsAt,
+                 LocalDateTime endsAt, int capacity, String createdBy, LocalDateTime now) {
         update(title, category, venue, description, startsAt, endsAt, capacity);
         this.createdBy = createdBy;
+        this.createdAt = now;
     }
 
     public final void update(String title, String category, String venue, String description, LocalDateTime startsAt,
@@ -75,7 +95,42 @@ public class Event {
     }
 
     public void cancel() {
+        cancel(null, LocalDateTime.now());
+    }
+
+    public void cancel(String reason, LocalDateTime now) {
         this.status = EventStatus.CANCELLED;
+        this.cancelReason = reason;
+        this.cancelledAt = now;
+    }
+
+    /** Remembers where and when the event used to be, the first time it is moved. */
+    public void markMoved(LocalDateTime formerStart, String formerVenue, LocalDateTime now) {
+        if (previousStartsAt == null) {
+            this.previousStartsAt = formerStart;
+            this.previousVenue = formerVenue;
+        }
+        this.changedAt = now;
+    }
+
+    public String getCancelReason() {
+        return cancelReason;
+    }
+
+    public LocalDateTime getCancelledAt() {
+        return cancelledAt;
+    }
+
+    public LocalDateTime getPreviousStartsAt() {
+        return previousStartsAt;
+    }
+
+    public String getPreviousVenue() {
+        return previousVenue;
+    }
+
+    public LocalDateTime getChangedAt() {
+        return changedAt;
     }
 
     public boolean hasStarted(LocalDateTime now) {

@@ -1,11 +1,12 @@
 package com.hackathon.event.service;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.Comparator;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.springframework.dao.DataIntegrityViolationException;
@@ -32,19 +33,25 @@ import com.hackathon.event.repo.UserRepository;
 
 /**
  * Registrations, capacity and the waitlist. Every change to an event's seats first locks that event's row
- * (under READ_COMMITTED), so two people can never take the last seat.
+ * (under READ_COMMITTED), so two people can never take the last seat. Registering also locks the employee's row (after the event's),
+ * so two registrations by one person are checked for a clash one at a time.
  */
 @Service
 public class RegistrationService {
 
+    /** How long an employee keeps seeing a registration that an organiser ended (event cancelled, or they were removed). */
+    static final int ORGANISER_NOTICE_DAYS = 30;
+
     private final RegistrationRepository registrations;
     private final EventRepository events;
     private final UserRepository users;
+    private final Clock clock;
 
-    public RegistrationService(RegistrationRepository registrations, EventRepository events, UserRepository users) {
+    public RegistrationService(RegistrationRepository registrations, EventRepository events, UserRepository users, Clock clock) {
         this.registrations = registrations;
         this.events = events;
         this.users = users;
+        this.clock = clock;
     }
 
     @PreAuthorize("hasRole('EMPLOYEE')")
@@ -52,8 +59,8 @@ public class RegistrationService {
     public RegistrationResponse register(String username, RegistrationRequest request) {
         Event event = events.findByIdForUpdate(request.eventId())
                 .orElseThrow(() -> new FieldValidationException("eventId", "That event does not exist"));
-        User user = findUser(username);
-        LocalDateTime now = LocalDateTime.now();
+        User user = users.findByUsernameForUpdate(username).orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
+        LocalDateTime now = now();
         if (event.getStatus() != EventStatus.PUBLISHED) {
             throw new BusinessRuleException("'" + event.getTitle() + "' is not open for registration");
         }
@@ -64,6 +71,14 @@ public class RegistrationService {
         if (existing != null && existing.isActive()) {
             throw duplicate(event, existing);
         }
+        if (!Boolean.TRUE.equals(request.allowOverlap())) {
+            List<Registration> clashes = registrations.overlapping(user, RegistrationStatus.ACTIVE, event.getId(), event.getStartsAt(), event.getEndsAt());
+            if (!clashes.isEmpty()) {
+                Event other = clashes.get(0).getEvent();
+                throw new ConflictException("'" + event.getTitle() + "' overlaps '" + other.getTitle() + "', which you already hold a "
+                        + (clashes.get(0).getStatus() == RegistrationStatus.CONFIRMED ? "seat" : "waitlist place") + " for. Confirm to register for both.");
+            }
+        }
         boolean full = registrations.countByEventAndStatus(event, RegistrationStatus.CONFIRMED) >= event.getCapacity();
         if (full && !Boolean.TRUE.equals(request.joinWaitlist())) {
             throw new ConflictException("'" + event.getTitle() + "' is full. You can join the waitlist instead.");
@@ -72,12 +87,13 @@ public class RegistrationService {
         try {
             Registration saved;
             if (existing != null) { // was cancelled earlier: re-activate the same row
-                existing.reactivate(status);
+                existing.reactivate(status, now);
                 saved = registrations.saveAndFlush(existing);
             } else {
-                saved = registrations.saveAndFlush(new Registration(event, user, status));
+                saved = registrations.saveAndFlush(new Registration(event, user, status, now));
             }
-            return RegistrationResponse.from(saved, status == RegistrationStatus.WAITLISTED ? waitlistPosition(event, saved) : null);
+            return RegistrationResponse.from(saved, status == RegistrationStatus.WAITLISTED
+                    ? (int) registrations.countWaitlistAhead(event, saved.getRegisteredAt(), saved.getId()) + 1 : null);
         } catch (DataIntegrityViolationException ex) { // the same person registered at the same moment
             throw new ConflictException("You are already registered for '" + event.getTitle() + "'");
         }
@@ -87,6 +103,12 @@ public class RegistrationService {
     @PreAuthorize("hasRole('EMPLOYEE')")
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RegistrationResponse cancel(String username, Long registrationId) {
+        return cancel(username, registrationId, null);
+    }
+
+    @PreAuthorize("hasRole('EMPLOYEE')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public RegistrationResponse cancel(String username, Long registrationId, String reason) {
         RegistrationRepository.Peek peek = registrations.peek(registrationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Registration not found with id " + registrationId));
         if (!peek.getUsername().equals(username)) {
@@ -97,37 +119,71 @@ public class RegistrationService {
         if (!registration.isActive()) {
             throw new ConflictException("This registration is already cancelled");
         }
-        if (event.hasStarted(LocalDateTime.now())) {
+        LocalDateTime now = now();
+        if (event.hasStarted(now)) {
             throw new BusinessRuleException("'" + event.getTitle() + "' has already started, so you can no longer cancel");
         }
+        end(registration, event, username, clean(reason), now);
+        return RegistrationResponse.from(registration, null);
+    }
+
+    /** An admin removes one person from an event, with a reason they will see. A freed seat goes to the first person waiting. */
+    @PreAuthorize("hasRole('EVENT_ADMIN')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public RegistrationResponse remove(Long registrationId, String admin, String reason) {
+        RegistrationRepository.Peek peek = registrations.peek(registrationId)
+                .orElseThrow(() -> new ResourceNotFoundException("Registration not found with id " + registrationId));
+        Event event = events.findByIdForUpdate(peek.getEventId()).orElseThrow();
+        Registration registration = registrations.findById(registrationId).orElseThrow();
+        if (!registration.isActive()) {
+            throw new ConflictException("This registration is already cancelled");
+        }
+        LocalDateTime now = now();
+        if (event.hasStarted(now)) {
+            throw new BusinessRuleException("'" + event.getTitle() + "' has already started, so nobody can be removed");
+        }
+        end(registration, event, admin, clean(reason), now);
+        return RegistrationResponse.from(registration, null);
+    }
+
+    private void end(Registration registration, Event event, String by, String reason, LocalDateTime now) {
         boolean freedSeat = registration.getStatus() == RegistrationStatus.CONFIRMED;
-        registration.setStatus(RegistrationStatus.CANCELLED);
+        registration.cancel(by, reason, now);
         registrations.flush();
         if (freedSeat) {
-            promoteWaitlist(event);
+            promoteWaitlist(event, now);
         }
-        return RegistrationResponse.from(registration, null);
     }
 
     @PreAuthorize("hasRole('EMPLOYEE')")
     @Transactional(readOnly = true)
     public List<RegistrationResponse> mine(String username) {
-        User user = findUser(username);
-        List<Registration> own = registrations.findByUserOrderByRegisteredAtDesc(user).stream()
-                .filter(Registration::isActive).collect(Collectors.toList());
-        List<Event> waitlistEvents = own.stream().filter(r -> r.getStatus() == RegistrationStatus.WAITLISTED)
-                .map(Registration::getEvent).distinct().collect(Collectors.toList());
-        Map<Long, List<Registration>> queues = waitlistEvents.isEmpty() ? Map.of()
-                : registrations.findByEventInAndStatus(waitlistEvents, RegistrationStatus.WAITLISTED).stream()
-                        .collect(Collectors.groupingBy(r -> r.getEvent().getId()));
-        return own.stream().sorted(Comparator.comparing((Registration r) -> r.getEvent().getStartsAt()))
-                .map(r -> RegistrationResponse.from(r, r.getStatus() == RegistrationStatus.WAITLISTED
-                        ? position(queues.getOrDefault(r.getEvent().getId(), List.of()), r) : null))
-                .collect(Collectors.toList());
+        return mine(username, null, null, null);
+    }
+
+    /**
+     * The caller's registrations by event start: live ones, plus those an organiser ended in the last 30 days (a cancelled event, or
+     * a removal) with the reason. scope is ALL (default), UPCOMING or PAST. page (from 0) and size (1 to 100) are optional.
+     */
+    @PreAuthorize("hasRole('EMPLOYEE')")
+    @Transactional(readOnly = true)
+    public List<RegistrationResponse> mine(String username, String scope, Integer page, Integer size) {
+        User user = users.findByUsername(username).orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
+        LocalDateTime now = now();
+        List<Long> ids = registrations.mineIds(user, username, RegistrationStatus.ACTIVE, now.minusDays(ORGANISER_NOTICE_DAYS),
+                parseScope(scope), now, Paging.of(page, size));
+        List<Registration> rows = inOrder(ids);
+        Map<Long, Integer> places = waitlistPlaces(rows.stream().filter(r -> r.getStatus() == RegistrationStatus.WAITLISTED)
+                .map(r -> r.getEvent().getId()).distinct().toList());
+        return rows.stream().map(r -> RegistrationResponse.from(r, places.get(r.getId()))).collect(Collectors.toList());
     }
 
     /** Fills free seats from the waitlist, oldest first. Callers must already hold the event's row lock. */
     void promoteWaitlist(Event event) {
+        promoteWaitlist(event, now());
+    }
+
+    void promoteWaitlist(Event event, LocalDateTime now) {
         long confirmed = registrations.countByEventAndStatus(event, RegistrationStatus.CONFIRMED);
         while (confirmed < event.getCapacity()) {
             Registration next = registrations
@@ -135,7 +191,7 @@ public class RegistrationService {
             if (next == null) {
                 return;
             }
-            next.setStatus(RegistrationStatus.CONFIRMED);
+            next.promote(now);
             registrations.saveAndFlush(next);
             confirmed++;
         }
@@ -143,8 +199,24 @@ public class RegistrationService {
 
     // ---------- helpers ----------
 
-    private User findUser(String username) {
-        return users.findByUsername(username).orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
+    LocalDateTime now() {
+        // the database keeps microseconds, so a time read back must equal the one we hold
+        return LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
+    }
+
+    static String clean(String text) {
+        return text == null || text.isBlank() ? null : text.trim();
+    }
+
+    private static String parseScope(String scope) {
+        if (scope == null || scope.isBlank()) {
+            return "ALL";
+        }
+        String value = scope.trim().toUpperCase(Locale.ROOT);
+        if (!List.of("ALL", "UPCOMING", "PAST").contains(value)) {
+            throw new FieldValidationException("scope", "Choose one of: all, upcoming, past");
+        }
+        return value;
     }
 
     private ConflictException duplicate(Event event, Registration existing) {
@@ -152,26 +224,25 @@ public class RegistrationService {
                 ? "registered for" : "on the waitlist for") + " '" + event.getTitle() + "'");
     }
 
-    private int waitlistPosition(Event event, Registration registration) {
-        return position(registrations.findByEventInAndStatus(Set.of(event), RegistrationStatus.WAITLISTED), registration);
-    }
-
-    private int position(List<Registration> queue, Registration registration) {
-        List<Long> order = queue.stream()
-                .sorted(Comparator.comparing(Registration::getRegisteredAt).thenComparing(Registration::getId))
-                .map(Registration::getId).collect(Collectors.toList());
-        return order.indexOf(registration.getId()) + 1;
-    }
-
-    /** For the admin's participant list. */
-    Map<Long, Integer> positions(List<Registration> waitlisted) {
-        Map<Long, Integer> result = new HashMap<>();
-        List<Registration> sorted = waitlisted.stream()
-                .sorted(Comparator.comparing(Registration::getRegisteredAt).thenComparing(Registration::getId))
-                .collect(Collectors.toList());
-        for (int i = 0; i < sorted.size(); i++) {
-            result.put(sorted.get(i).getId(), i + 1);
+    List<Registration> inOrder(List<Long> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
         }
-        return result;
+        Map<Long, Registration> byId = registrations.findByIdIn(ids).stream().collect(Collectors.toMap(Registration::getId, r -> r));
+        return ids.stream().map(byId::get).collect(Collectors.toList());
+    }
+
+    /** Registration id -> 1-based place on its event's waitlist, for the waitlists of these events. */
+    Map<Long, Integer> waitlistPlaces(List<Long> eventIds) {
+        Map<Long, Integer> places = new HashMap<>();
+        if (eventIds.isEmpty()) {
+            return places;
+        }
+        Map<Long, Integer> counter = new HashMap<>();
+        for (Object[] row : registrations.waitlistRows(eventIds)) {
+            int place = counter.merge((Long) row[0], 1, Integer::sum);
+            places.put((Long) row[1], place);
+        }
+        return places;
     }
 }

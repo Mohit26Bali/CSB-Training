@@ -17,9 +17,12 @@ import org.springframework.web.bind.annotation.RestController;
 import com.hackathon.event.dto.EventDashboard;
 import com.hackathon.event.dto.EventRequest;
 import com.hackathon.event.dto.EventResponse;
+import com.hackathon.event.dto.ReasonBody;
 import com.hackathon.event.dto.RegistrationResponse;
+import com.hackathon.event.dto.RemoveBody;
 import com.hackathon.event.entity.EventStatus;
 import com.hackathon.event.service.EventService;
+import com.hackathon.event.service.RegistrationService;
 
 import jakarta.validation.Valid;
 
@@ -28,14 +31,17 @@ import jakarta.validation.Valid;
 public class AdminController {
 
     private final EventService events;
+    private final RegistrationService registrations;
 
-    public AdminController(EventService events) {
+    public AdminController(EventService events, RegistrationService registrations) {
         this.events = events;
+        this.registrations = registrations;
     }
 
     @GetMapping("/events")
-    public List<EventResponse> list(@RequestParam(required = false) EventStatus status) {
-        return events.listAll(status);
+    public List<EventResponse> list(@RequestParam(required = false) EventStatus status, @RequestParam(required = false) String search,
+                                    @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
+        return events.listAll(status, search, page, size);
     }
 
     @PostMapping("/events")
@@ -58,9 +64,22 @@ public class AdminController {
         return events.cancel(id);
     }
 
+    /** Same as the PUT above, and it can carry the reason the registered employees will see. */
+    @PostMapping("/events/{id}/cancel")
+    public EventResponse cancelWithReason(@PathVariable Long id, @Valid @RequestBody(required = false) ReasonBody body, Authentication authentication) {
+        return events.cancel(id, authentication.getName(), body == null ? null : body.reason());
+    }
+
     @GetMapping("/events/{id}/participants")
-    public List<RegistrationResponse> participants(@PathVariable Long id) {
-        return events.participants(id);
+    public List<RegistrationResponse> participants(@PathVariable Long id, @RequestParam(required = false) String search,
+                                                   @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
+        return events.participants(id, search, page, size);
+    }
+
+    /** Removes one participant; the reason is required and the person sees it. */
+    @PostMapping("/registrations/{id}/remove")
+    public RegistrationResponse remove(@PathVariable Long id, @Valid @RequestBody RemoveBody body, Authentication authentication) {
+        return registrations.remove(id, authentication.getName(), body.reason());
     }
 
     @GetMapping("/dashboard")

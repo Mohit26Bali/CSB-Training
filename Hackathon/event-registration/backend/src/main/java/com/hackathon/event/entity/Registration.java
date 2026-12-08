@@ -43,13 +43,30 @@ public class Registration {
     @Column(nullable = false)
     private LocalDateTime registeredAt = LocalDateTime.now();
 
+    /** When a seat was given from the waitlist. Null if the person was confirmed at once. */
+    private LocalDateTime promotedAt;
+
+    /** Who ended the registration and why: the employee, or an organiser who removed them or cancelled the event. */
+    @Column(length = 50)
+    private String cancelledBy;
+
+    @Column(length = 300)
+    private String cancelReason;
+
+    private LocalDateTime cancelledAt;
+
     protected Registration() {
     }
 
     public Registration(Event event, User user, RegistrationStatus status) {
+        this(event, user, status, LocalDateTime.now());
+    }
+
+    public Registration(Event event, User user, RegistrationStatus status, LocalDateTime now) {
         this.event = event;
         this.user = user;
         this.status = status;
+        this.registeredAt = now;
     }
 
     public boolean isActive() {
@@ -57,8 +74,44 @@ public class Registration {
     }
 
     public void reactivate(RegistrationStatus status) {
+        reactivate(status, LocalDateTime.now());
+    }
+
+    public void reactivate(RegistrationStatus status, LocalDateTime now) {
         this.status = status;
-        this.registeredAt = LocalDateTime.now();
+        this.registeredAt = now;
+        this.promotedAt = null;
+        this.cancelledBy = null;
+        this.cancelReason = null;
+        this.cancelledAt = null;
+    }
+
+    public void promote(LocalDateTime now) {
+        this.status = RegistrationStatus.CONFIRMED;
+        this.promotedAt = now;
+    }
+
+    public void cancel(String by, String reason, LocalDateTime now) {
+        this.status = RegistrationStatus.CANCELLED;
+        this.cancelledBy = by;
+        this.cancelReason = reason;
+        this.cancelledAt = now;
+    }
+
+    public LocalDateTime getPromotedAt() {
+        return promotedAt;
+    }
+
+    public String getCancelledBy() {
+        return cancelledBy;
+    }
+
+    public String getCancelReason() {
+        return cancelReason;
+    }
+
+    public LocalDateTime getCancelledAt() {
+        return cancelledAt;
     }
 
     public void setStatus(RegistrationStatus status) {

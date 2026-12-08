@@ -1,7 +1,9 @@
 package com.hackathon.event.service;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.Comparator;
+import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -37,27 +39,29 @@ public class EventService {
     private final EventRepository events;
     private final RegistrationRepository registrations;
     private final RegistrationService registrationService;
+    private final Clock clock;
 
-    public EventService(EventRepository events, RegistrationRepository registrations, RegistrationService registrationService) {
+    public EventService(EventRepository events, RegistrationRepository registrations, RegistrationService registrationService, Clock clock) {
         this.events = events;
         this.registrations = registrations;
         this.registrationService = registrationService;
+        this.clock = clock;
     }
 
     // ---------- employees (and anyone signed in) ----------
 
-    /** Published events that have not started yet, with seat counts and the caller's own registration. */
+    /** Published events that have not started yet, with seat counts, the caller's own registration and any clash. */
     @Transactional(readOnly = true)
     public List<EventResponse> upcoming(String username, String search, String category) {
-        LocalDateTime now = LocalDateTime.now();
-        String term = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
-        List<Event> matching = events.findByStatusOrderByStartsAtAsc(EventStatus.PUBLISHED).stream()
-                .filter(e -> !e.hasStarted(now))
-                .filter(e -> category == null || category.isBlank() || e.getCategory().equalsIgnoreCase(category))
-                .filter(e -> term.isEmpty() || e.getTitle().toLowerCase(Locale.ROOT).contains(term)
-                        || e.getVenue().toLowerCase(Locale.ROOT).contains(term)
-                        || e.getDescription().toLowerCase(Locale.ROOT).contains(term))
-                .collect(Collectors.toList());
+        return upcoming(username, search, category, null, null);
+    }
+
+    /** page (from 0) and size (1 to 100) are optional; without them every match is returned. */
+    @Transactional(readOnly = true)
+    public List<EventResponse> upcoming(String username, String search, String category, Integer page, Integer size) {
+        LocalDateTime now = now();
+        String wanted = category == null || category.isBlank() ? null : category.trim().toLowerCase(Locale.ROOT);
+        List<Event> matching = inOrder(events.upcomingIds(now, wanted, Paging.like(search), Paging.of(page, size)));
         return toResponses(matching, username, now);
     }
 
@@ -70,29 +74,39 @@ public class EventService {
     @PreAuthorize("hasRole('EVENT_ADMIN')")
     @Transactional(readOnly = true)
     public List<EventResponse> listAll(EventStatus status) {
-        List<Event> all = events.findAllByOrderByStartsAtDesc().stream()
-                .filter(e -> status == null || e.getStatus() == status).collect(Collectors.toList());
-        return toResponses(all, null, LocalDateTime.now());
+        return listAll(status, null, null, null);
+    }
+
+    /** Latest start first. search matches the title or venue. page (from 0) and size (1 to 100) are optional. */
+    @PreAuthorize("hasRole('EVENT_ADMIN')")
+    @Transactional(readOnly = true)
+    public List<EventResponse> listAll(EventStatus status, String search, Integer page, Integer size) {
+        return toResponses(inOrder(events.adminIds(status, Paging.like(search), Paging.of(page, size))), null, now());
     }
 
     @PreAuthorize("hasRole('EVENT_ADMIN')")
     @Transactional
     public EventResponse create(EventRequest request, String admin) {
         validate(request);
-        if (!request.startsAt().isAfter(LocalDateTime.now())) {
+        LocalDateTime now = now();
+        if (!request.startsAt().isAfter(now)) {
             throw new FieldValidationException("startsAt", "A new event must start in the future");
         }
         Event event = events.save(new Event(request.title().trim(), request.category(), request.venue().trim(),
-                request.description().trim(), request.startsAt(), request.endsAt(), request.capacity(), admin));
-        return EventResponse.from(event, 0, 0, null, null, LocalDateTime.now());
+                request.description().trim(), request.startsAt(), request.endsAt(), request.capacity(), admin, now));
+        return EventResponse.from(event, 0, 0, null, null, now);
     }
 
+    /**
+     * Edits an event. When the start, end or venue of a published event that already has registrations changes, the event remembers
+     * where and when it used to be, so the people registered can be told.
+     */
     @PreAuthorize("hasRole('EVENT_ADMIN')")
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public EventResponse update(Long id, EventRequest request) {
         validate(request);
         Event event = lock(id);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = now();
         if (event.getStatus() == EventStatus.CANCELLED) {
             throw new InvalidStatusException("A cancelled event cannot be edited");
         }
@@ -106,9 +120,17 @@ public class EventService {
         if (request.capacity() < confirmed) {
             throw new FieldValidationException("capacity", confirmed + " people are already confirmed, so the capacity cannot be below " + confirmed);
         }
-        event.update(request.title().trim(), request.category(), request.venue().trim(), request.description().trim(),
+        LocalDateTime formerStart = event.getStartsAt();
+        LocalDateTime formerEnd = event.getEndsAt();
+        String formerVenue = event.getVenue();
+        String venue = request.venue().trim();
+        boolean moved = !formerStart.equals(request.startsAt()) || !formerEnd.equals(request.endsAt()) || !formerVenue.equals(venue);
+        event.update(request.title().trim(), request.category(), venue, request.description().trim(),
                 request.startsAt(), request.endsAt(), request.capacity());
-        registrationService.promoteWaitlist(event); // a bigger capacity frees seats for people waiting
+        if (moved && event.getStatus() == EventStatus.PUBLISHED && hasPeople(event)) {
+            event.markMoved(formerStart, formerVenue, now);
+        }
+        registrationService.promoteWaitlist(event, now); // a bigger capacity frees seats for people waiting
         return toResponses(List.of(event), null, now).get(0);
     }
 
@@ -119,50 +141,66 @@ public class EventService {
         if (event.getStatus() != EventStatus.DRAFT) {
             throw new InvalidStatusException("Only a draft can be published; this event is " + event.getStatus().name().toLowerCase(Locale.ROOT));
         }
-        if (event.hasStarted(LocalDateTime.now())) {
+        LocalDateTime now = now();
+        if (event.hasStarted(now)) {
             throw new BusinessRuleException("This event's start time has passed, so it cannot be published");
         }
         event.publish();
-        return toResponses(List.of(event), null, LocalDateTime.now()).get(0);
+        return toResponses(List.of(event), null, now).get(0);
     }
 
     /** Cancels the event and every live registration on it. */
     @PreAuthorize("hasRole('EVENT_ADMIN')")
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public EventResponse cancel(Long id) {
+        return cancel(id, "organiser", null);
+    }
+
+    /**
+     * Cancels the event and every live registration on it. The reason is kept on the event, and each person who had a seat or a
+     * waitlist place keeps the registration (marked as ended by the organiser) so they can see what happened.
+     */
+    @PreAuthorize("hasRole('EVENT_ADMIN')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public EventResponse cancel(Long id, String admin, String reason) {
         Event event = lock(id);
         if (event.getStatus() == EventStatus.CANCELLED) {
             throw new InvalidStatusException("This event is already cancelled");
         }
-        if (event.hasStarted(LocalDateTime.now())) {
+        LocalDateTime now = now();
+        if (event.hasStarted(now)) {
             throw new BusinessRuleException("This event has already started and cannot be cancelled");
         }
-        event.cancel();
-        registrations.findByEventAndStatusIn(event, RegistrationStatus.ACTIVE)
-                .forEach(r -> r.setStatus(RegistrationStatus.CANCELLED));
-        return toResponses(List.of(event), null, LocalDateTime.now()).get(0);
+        String why = RegistrationService.clean(reason);
+        event.cancel(why, now);
+        registrations.findByEventAndStatusIn(event, RegistrationStatus.ACTIVE).forEach(r -> r.cancel(admin, why, now));
+        return toResponses(List.of(event), null, now).get(0);
     }
 
     /** Confirmed participants first, then the waitlist in order. */
     @PreAuthorize("hasRole('EVENT_ADMIN')")
     @Transactional(readOnly = true)
     public List<RegistrationResponse> participants(Long id) {
+        return participants(id, null, null, null);
+    }
+
+    /** search matches the participant's name or username. page (from 0) and size (1 to 100) are optional. */
+    @PreAuthorize("hasRole('EVENT_ADMIN')")
+    @Transactional(readOnly = true)
+    public List<RegistrationResponse> participants(Long id, String search, Integer page, Integer size) {
         Event event = events.findById(id).orElseThrow(() -> new ResourceNotFoundException("Event not found with id " + id));
-        List<Registration> active = registrations.findByEventAndStatusIn(event, RegistrationStatus.ACTIVE);
-        Map<Long, Integer> positions = registrationService.positions(
-                active.stream().filter(r -> r.getStatus() == RegistrationStatus.WAITLISTED).collect(Collectors.toList()));
-        return active.stream()
-                .sorted(Comparator.comparing(Registration::getStatus).thenComparing(Registration::getRegisteredAt).thenComparing(Registration::getId))
-                .map(r -> RegistrationResponse.from(r, positions.get(r.getId())))
-                .collect(Collectors.toList());
+        List<Registration> rows = registrationService.inOrder(
+                registrations.participantIds(event, RegistrationStatus.ACTIVE, Paging.like(search), Paging.of(page, size)));
+        Map<Long, Integer> places = registrationService.waitlistPlaces(List.of(id));
+        return rows.stream().map(r -> RegistrationResponse.from(r, places.get(r.getId()))).collect(Collectors.toList());
     }
 
     @PreAuthorize("hasRole('EVENT_ADMIN')")
     @Transactional(readOnly = true)
     public EventDashboard dashboard() {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = now();
         List<Event> all = events.findAllByOrderByStartsAtDesc();
-        Map<Long, Map<RegistrationStatus, Long>> counts = countsByEvent();
+        Map<Long, Map<RegistrationStatus, Long>> counts = countsByEvent(registrations.countsAll(RegistrationStatus.ACTIVE));
         List<EventStats> stats = all.stream().map(e -> {
             long confirmed = counts.getOrDefault(e.getId(), Map.of()).getOrDefault(RegistrationStatus.CONFIRMED, 0L);
             long waitlisted = counts.getOrDefault(e.getId(), Map.of()).getOrDefault(RegistrationStatus.WAITLISTED, 0L);
@@ -172,13 +210,25 @@ public class EventService {
         long upcoming = all.stream().filter(e -> e.getStatus() == EventStatus.PUBLISHED && !e.hasStarted(now)).count();
         long confirmedSeats = stats.stream().mapToLong(EventStats::confirmed).sum();
         long waitlisted = stats.stream().mapToLong(EventStats::waitlisted).sum();
-        return new EventDashboard(all.size(), upcoming, confirmedSeats, waitlisted, stats);
+        long full = stats.stream().filter(s -> s.status().equals("PUBLISHED") && s.startsAt().isAfter(now) && s.confirmed() >= s.capacity()).count();
+        long drafts = all.stream().filter(e -> e.getStatus() == EventStatus.DRAFT && !e.hasStarted(now)).count();
+        long thisWeek = all.stream().filter(e -> e.getStatus() == EventStatus.PUBLISHED && !e.hasStarted(now) && e.getStartsAt().isBefore(now.plusDays(7))).count();
+        return new EventDashboard(all.size(), upcoming, confirmedSeats, waitlisted, stats, full, drafts, thisWeek);
     }
 
     // ---------- helpers ----------
 
+    private LocalDateTime now() {
+        // the database keeps microseconds, so a time read back must equal the one we hold
+        return LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
+    }
+
     private Event lock(Long id) {
         return events.findByIdForUpdate(id).orElseThrow(() -> new ResourceNotFoundException("Event not found with id " + id));
+    }
+
+    private boolean hasPeople(Event event) {
+        return !registrations.findByEventAndStatusIn(event, RegistrationStatus.ACTIVE).isEmpty();
     }
 
     private void validate(EventRequest request) {
@@ -190,23 +240,41 @@ public class EventService {
         }
     }
 
-    private Map<Long, Map<RegistrationStatus, Long>> countsByEvent() {
-        return registrations.findByStatusIn(RegistrationStatus.ACTIVE).stream().collect(Collectors.groupingBy(
-                r -> r.getEvent().getId(), Collectors.groupingBy(Registration::getStatus, Collectors.counting())));
+    private List<Event> inOrder(List<Long> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Event> byId = events.findByIdIn(ids).stream().collect(Collectors.toMap(Event::getId, e -> e));
+        return ids.stream().map(byId::get).collect(Collectors.toList());
     }
 
+    private static Map<Long, Map<RegistrationStatus, Long>> countsByEvent(List<Object[]> rows) {
+        Map<Long, Map<RegistrationStatus, Long>> counts = new HashMap<>();
+        for (Object[] row : rows) {
+            counts.computeIfAbsent((Long) row[0], k -> new HashMap<>()).put((RegistrationStatus) row[1], (Long) row[2]);
+        }
+        return counts;
+    }
+
+    /** Seat counts come from one grouped query for these events only; the caller's own registrations and clashes from two small ones. */
     private List<EventResponse> toResponses(List<Event> list, String username, LocalDateTime now) {
-        Map<Long, Map<RegistrationStatus, Long>> counts = countsByEvent();
+        if (list.isEmpty()) {
+            return List.of();
+        }
+        List<Long> ids = list.stream().map(Event::getId).toList();
+        Map<Long, Map<RegistrationStatus, Long>> counts = countsByEvent(registrations.countsForEvents(ids, RegistrationStatus.ACTIVE));
         Map<Long, Registration> mine = username == null ? Map.of()
-                : registrations.findByStatusIn(RegistrationStatus.ACTIVE).stream()
-                        .filter(r -> r.getUser().getUsername().equals(username))
-                        .collect(Collectors.toMap(r -> r.getEvent().getId(), r -> r));
+                : registrations.mineInEvents(username, ids, RegistrationStatus.ACTIVE).stream().collect(Collectors.toMap(r -> r.getEvent().getId(), r -> r));
+        List<Registration> held = username == null ? List.of() : registrations.liveOfUser(username, RegistrationStatus.ACTIVE, now);
         return list.stream().map(e -> {
             Map<RegistrationStatus, Long> byStatus = counts.getOrDefault(e.getId(), Map.of());
             Registration own = mine.get(e.getId());
+            List<String> clashes = own != null ? List.of() : held.stream().map(Registration::getEvent)
+                    .filter(o -> !o.getId().equals(e.getId()) && o.getStartsAt().isBefore(e.getEndsAt()) && o.getEndsAt().isAfter(e.getStartsAt()))
+                    .map(Event::getTitle).collect(Collectors.toList());
             return EventResponse.from(e, byStatus.getOrDefault(RegistrationStatus.CONFIRMED, 0L),
                     byStatus.getOrDefault(RegistrationStatus.WAITLISTED, 0L),
-                    own == null ? null : own.getStatus().name(), own == null ? null : own.getId(), now);
+                    own == null ? null : own.getStatus().name(), own == null ? null : own.getId(), now, clashes);
         }).collect(Collectors.toList());
     }
 }

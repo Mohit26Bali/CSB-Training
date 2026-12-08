@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.hackathon.event.dto.EventResponse;
+import com.hackathon.event.dto.ReasonBody;
 import com.hackathon.event.dto.RegistrationRequest;
 import com.hackathon.event.dto.RegistrationResponse;
 import com.hackathon.event.service.EventService;
@@ -36,9 +37,10 @@ public class EventController {
     }
 
     @GetMapping("/events")
-    public List<EventResponse> upcoming(@RequestParam(required = false) String search,
-                                        @RequestParam(required = false) String category, Authentication authentication) {
-        return events.upcoming(authentication.getName(), search, category);
+    public List<EventResponse> upcoming(@RequestParam(required = false) String search, @RequestParam(required = false) String category,
+                                        @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
+                                        Authentication authentication) {
+        return events.upcoming(authentication.getName(), search, category, page, size);
     }
 
     @GetMapping("/events/categories")
@@ -52,8 +54,16 @@ public class EventController {
     }
 
     @GetMapping("/registrations/my")
-    public List<RegistrationResponse> mine(Authentication authentication) {
-        return registrations.mine(authentication.getName());
+    public List<RegistrationResponse> mine(@RequestParam(required = false) String scope, @RequestParam(required = false) Integer page,
+                                           @RequestParam(required = false) Integer size, Authentication authentication) {
+        return registrations.mine(authentication.getName(), scope, page, size);
+    }
+
+    /** Same as DELETE, and it can carry a reason. */
+    @PostMapping("/registrations/{id}/cancel")
+    public RegistrationResponse cancelWithReason(@PathVariable Long id, @Valid @RequestBody(required = false) ReasonBody body,
+                                                 Authentication authentication) {
+        return registrations.cancel(authentication.getName(), id, body == null ? null : body.reason());
     }
 
     @DeleteMapping("/registrations/{id}")
