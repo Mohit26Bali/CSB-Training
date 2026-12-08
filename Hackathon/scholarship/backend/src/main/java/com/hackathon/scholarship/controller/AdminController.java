@@ -55,8 +55,9 @@ public class AdminController {
     @GetMapping("/applications")
     public List<ApplicationResponse> applications(@RequestParam(required = false) Long programId,
                                                   @RequestParam(required = false) ApplicationStatus status,
-                                                  @RequestParam(required = false) String search) {
-        return applications.list(programId, status, search);
+                                                  @RequestParam(required = false) String search, @RequestParam(required = false) String sort,
+                                                  @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
+        return applications.list(programId, status, search, sort, page, size);
     }
 
     @PutMapping("/applications/{id}/approve")

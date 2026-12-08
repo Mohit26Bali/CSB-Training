@@ -43,6 +43,9 @@ public class ScholarshipProgram {
     @Column(nullable = false)
     private boolean active = true;
 
+    /** How many awards can be given. Null means no limit. */
+    private Integer awards;
+
     protected ScholarshipProgram() {
     }
 
@@ -70,6 +73,14 @@ public class ScholarshipProgram {
         this.minGpa = minGpa;
         this.maxFamilyIncome = maxFamilyIncome;
         this.active = active;
+    }
+
+    public Integer getAwards() {
+        return awards;
+    }
+
+    public void setAwards(Integer awards) {
+        this.awards = awards;
     }
 
     public Long getId() {

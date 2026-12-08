@@ -69,6 +69,19 @@ public class Application {
     @Column(length = 500)
     private String decisionReason;
 
+    /** What the scholarship paid out when this application was approved, so a later change to the amount does not rewrite it. */
+    @Column(precision = 12, scale = 2)
+    private BigDecimal awardedAmount;
+
+    /** Set when the student withdrew while waiting; cleared if they apply again. */
+    private LocalDateTime withdrawnAt;
+
+    @Column(length = 300)
+    private String withdrawReason;
+
+    /** How many times this student has withdrawn this application. */
+    private Integer withdrawals;
+
     protected Application() {
     }
 
@@ -86,10 +99,63 @@ public class Application {
     }
 
     public void decide(ApplicationStatus decision, String adminUsername, String reason) {
+        decide(decision, adminUsername, reason, null, LocalDateTime.now());
+    }
+
+    /** awarded is the programme's amount at this moment, kept only for an approval. */
+    public void decide(ApplicationStatus decision, String adminUsername, String reason, BigDecimal awarded, LocalDateTime now) {
         this.status = decision;
         this.decidedBy = adminUsername;
-        this.decidedAt = LocalDateTime.now();
+        this.decidedAt = now;
         this.decisionReason = reason;
+        this.awardedAmount = decision == ApplicationStatus.APPROVED ? awarded : null;
+    }
+
+    public void withdraw(String reason, LocalDateTime now) {
+        this.status = ApplicationStatus.WITHDRAWN;
+        this.withdrawnAt = now;
+        this.withdrawReason = reason;
+        this.withdrawals = getWithdrawals() + 1;
+    }
+
+    /** Applying again after a withdrawal: the same row, with the new details, waiting again. */
+    public void resubmit(BigDecimal gpa, BigDecimal annualFamilyIncome, String course, int yearOfStudy, String statement,
+                         int eligibilityScore, boolean meetsCriteria, LocalDateTime now) {
+        this.gpa = gpa;
+        this.annualFamilyIncome = annualFamilyIncome;
+        this.course = course;
+        this.yearOfStudy = yearOfStudy;
+        this.statement = statement;
+        this.eligibilityScore = eligibilityScore;
+        this.meetsCriteria = meetsCriteria;
+        this.status = ApplicationStatus.SUBMITTED;
+        this.submittedAt = now;
+        this.withdrawnAt = null;
+        this.withdrawReason = null;
+    }
+
+    public void setSubmittedAtNow(LocalDateTime now) {
+        this.submittedAt = now;
+    }
+
+    public BigDecimal getAwardedAmount() {
+        return awardedAmount;
+    }
+
+    public void setAwardedAmount(BigDecimal awardedAmount) {
+        this.awardedAmount = awardedAmount;
+    }
+
+    public LocalDateTime getWithdrawnAt() {
+        return withdrawnAt;
+    }
+
+    public String getWithdrawReason() {
+        return withdrawReason;
+    }
+
+    public int getWithdrawals() {
+        return withdrawals == null ? 0 : withdrawals;
     }
 
     public Long getId() {

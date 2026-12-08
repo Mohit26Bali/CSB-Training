@@ -6,13 +6,16 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.hackathon.scholarship.dto.ApplicationRequest;
 import com.hackathon.scholarship.dto.ApplicationResponse;
+import com.hackathon.scholarship.dto.ReasonBody;
 import com.hackathon.scholarship.service.ApplicationService;
 
 import jakarta.validation.Valid;
@@ -34,7 +37,14 @@ public class ApplicationController {
     }
 
     @GetMapping("/my")
-    public List<ApplicationResponse> mine(Authentication authentication) {
-        return service.myApplications(authentication.getName());
+    public List<ApplicationResponse> mine(@RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
+                                          Authentication authentication) {
+        return service.myApplications(authentication.getName(), page, size);
+    }
+
+    /** Takes back an application that is still waiting; the reason is optional. The student may apply again while the scholarship is open. */
+    @PostMapping("/{id}/withdraw")
+    public ApplicationResponse withdraw(@PathVariable Long id, @Valid @RequestBody(required = false) ReasonBody body, Authentication authentication) {
+        return service.withdraw(authentication.getName(), id, body == null ? null : body.reason());
     }
 }

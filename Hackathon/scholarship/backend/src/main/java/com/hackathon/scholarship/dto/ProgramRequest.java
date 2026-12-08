@@ -6,6 +6,8 @@ import java.time.LocalDate;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -24,5 +26,12 @@ public record ProgramRequest(
         @NotNull(message = "Maximum family income is required")
         @DecimalMin(value = "1.00", message = "Maximum family income must be greater than zero")
         @Digits(integer = 10, fraction = 2, message = "Income can have at most 2 decimal places") BigDecimal maxFamilyIncome,
-        Boolean active) {
+        Boolean active,
+        @Min(value = 1, message = "The number of awards must be at least 1") @Max(value = 100000, message = "The number of awards must be at most 100000") Integer awards) {
+
+    /** The shape used before awards existed: no limit on the number of awards. */
+    public ProgramRequest(String name, String description, BigDecimal amount, LocalDate deadline, BigDecimal minGpa,
+                          BigDecimal maxFamilyIncome, Boolean active) {
+        this(name, description, amount, deadline, minGpa, maxFamilyIncome, active, null);
+    }
 }

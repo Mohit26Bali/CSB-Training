@@ -167,6 +167,9 @@ public class DataInitializer implements CommandLineRunner {
                             approve ? APPROVAL_REASONS.get(random.nextInt(APPROVAL_REASONS.size()))
                                     : meets ? REJECTION_REASONS.get(2)
                                             : REJECTION_REASONS.get(random.nextInt(2)));
+                    if (approve) {
+                        a.setAwardedAmount(program.getAmount());
+                    }
                     LocalDateTime decided = submitted.plusDays(2 + random.nextInt(8));
                     a.setDecidedAt(decided.isAfter(now) ? now : decided);
                 }

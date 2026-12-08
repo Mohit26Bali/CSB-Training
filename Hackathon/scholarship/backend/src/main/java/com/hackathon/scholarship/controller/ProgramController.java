@@ -2,6 +2,7 @@ package com.hackathon.scholarship.controller;
 
 import java.util.List;
 
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -21,7 +22,7 @@ public class ProgramController {
     }
 
     @GetMapping
-    public List<ProgramResponse> list() {
-        return service.listActive();
+    public List<ProgramResponse> list(Authentication authentication) {
+        return service.listActive(authentication.getName());
     }
 }
