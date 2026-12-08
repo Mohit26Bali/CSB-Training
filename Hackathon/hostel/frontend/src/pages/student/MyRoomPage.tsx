@@ -3,41 +3,19 @@ import { useState, type FormEvent } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import { studentApi } from '../../api/endpoints'
 import type { RoomRequest } from '../../api/types'
-import { RoomImage } from '../../components/RoomImage'
+import { Notice } from '../../components/parts'
 import { useToast } from '../../components/Toast'
-import {
-  Button,
-  ConfirmDialog,
-  EmptyState,
-  ErrorState,
-  formatDate,
-  LoadingState,
-  Modal,
-  PageHeader,
-  SelectField,
-  StatusBadge,
-  statusLabel,
-  TextAreaField,
-} from '../../components/ui'
+import { Button, EmptyState, ErrorState, LoadingState, Modal, PageHeader, SelectField, StatusBadge, TextAreaField } from '../../components/ui'
+import { formatDate, formatDay, statusLabel, waited } from '../../format'
+import { useNow } from '../../hooks'
 
 export function MyRoomPage() {
-  const toast = useToast()
-  const queryClient = useQueryClient()
+  const now = useNow()
   const [asking, setAsking] = useState(false)
   const [cancelling, setCancelling] = useState<RoomRequest | null>(null)
 
   const allocation = useQuery({ queryKey: ['allocation'], queryFn: studentApi.allocation })
   const requests = useQuery({ queryKey: ['requests', 'mine'], queryFn: studentApi.myRequests })
-
-  const cancel = useMutation({
-    mutationFn: (r: RoomRequest) => studentApi.cancel(r.id),
-    onSuccess: () => toast.success('Your request is cancelled'),
-    onError: (err) => toast.error(errorMessage(err)),
-    onSettled: () => {
-      setCancelling(null)
-      queryClient.invalidateQueries()
-    },
-  })
 
   if (allocation.isPending || requests.isPending) return <LoadingState />
   if (allocation.isError) return <ErrorState message={errorMessage(allocation.error)} onRetry={() => allocation.refetch()} />
@@ -48,85 +26,135 @@ export function MyRoomPage() {
 
   return (
     <>
-      <PageHeader title="My room" subtitle="Your current room and the requests you have made." />
+      <PageHeader title="My room" subtitle="Where you live now, and every request you have made." />
 
       {room ? (
-        <section className="mb-8 flex overflow-hidden rounded-xl border border-emerald-200 bg-white shadow-sm">
-          <RoomImage type={room.roomType} className="hidden w-48 shrink-0 sm:block" />
-          <div className="p-5">
-            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">You live in</p>
-            <h2 className="mt-1 text-2xl font-semibold text-slate-900">Room {room.roomNumber}</h2>
-            <p className="text-slate-600">
-              {statusLabel(room.roomType)} room, floor {room.floor}
-            </p>
-            <p className="mt-2 text-sm text-slate-500">
-              Allocated {formatDate(room.allocatedAt)} by {room.allocatedBy}
-            </p>
-          </div>
+        <section aria-labelledby="home" className="card mb-8 p-6">
+          <p className="text-sm font-medium text-muted">You live in</p>
+          <h2 id="home" className="mt-1 font-display text-4xl font-medium">
+            Room {room.roomNumber}
+          </h2>
+          <dl className="mt-4 grid gap-x-8 gap-y-3 sm:grid-cols-3">
+            <div>
+              <dt className="text-sm text-muted">Type</dt>
+              <dd className="font-medium">
+                {statusLabel(room.roomType)}, floor {room.floor}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-sm text-muted">Since</dt>
+              <dd className="font-medium">{formatDay(room.allocatedAt)}</dd>
+            </div>
+            <div>
+              <dt className="text-sm text-muted">Allocated by</dt>
+              <dd className="font-medium">{room.allocatedBy}</dd>
+            </div>
+          </dl>
+          {room.movedFrom && <p className="mt-4 text-muted">The warden moved you here from room {room.movedFrom}.</p>}
         </section>
       ) : pending ? (
-        <section className="mb-8 rounded-xl border border-amber-200 bg-amber-50 p-5">
-          <p className="font-semibold text-amber-900">Your request is waiting</p>
-          <p className="mt-1 text-sm text-amber-900">
-            You are number {pending.queuePosition} on the waiting list. The warden will pick a room for you.
+        <section aria-labelledby="waiting" className="card mb-8 border-l-4 border-l-[var(--preparing)] p-6">
+          <h2 id="waiting" className="font-display text-2xl font-medium">
+            Your request is waiting
+          </h2>
+          <p className="mt-2">
+            You are number {pending.queuePosition} on the waiting list. It has waited {waited(pending.createdAt, now)}. The warden picks the room.
           </p>
         </section>
       ) : (
-        <section className="mb-8 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <p className="font-semibold text-slate-900">You do not have a room yet</p>
-          <p className="mt-1 text-sm text-slate-600">Send a request and the warden will allocate one when a bed is free.</p>
-          <div className="mt-3">
+        <section aria-labelledby="none" className="card mb-8 p-6">
+          <h2 id="none" className="font-display text-2xl font-medium">
+            You do not have a room yet
+          </h2>
+          <p className="mt-2 text-muted">Send a request and the warden will allocate one when a bed is free.</p>
+          <div className="mt-4">
             <Button onClick={() => setAsking(true)}>Request a room</Button>
           </div>
         </section>
       )}
 
-      <h2 className="mb-3 text-lg font-semibold text-slate-900">My requests</h2>
+      <h2 className="mb-3 font-display text-2xl font-medium">My requests</h2>
       {requests.data.length === 0 ? (
         <EmptyState title="No requests yet" />
       ) : (
-        <ul className="space-y-3">
+        <ul className="space-y-2">
           {requests.data.map((r) => (
-            <li key={r.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <StatusBadge status={r.status} />
-                    <span className="text-sm text-slate-600">
-                      {r.preferredType ? `Prefers ${statusLabel(r.preferredType).toLowerCase()}` : 'No preferred type'} · sent {formatDate(r.createdAt)}
-                    </span>
-                  </div>
-                  {r.note && <p className="mt-2 text-sm text-slate-600">“{r.note}”</p>}
-                  {r.status === 'APPROVED' && r.roomNumber && <p className="mt-2 text-sm font-medium text-emerald-700">Allocated room {r.roomNumber}</p>}
-                  {r.status === 'REJECTED' && r.decisionReason && (
-                    <p className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">Reason: {r.decisionReason}</p>
-                  )}
-                  {r.status === 'PENDING' && <p className="mt-2 text-sm text-amber-700">Waiting list position {r.queuePosition}</p>}
+            <li key={r.id} className="card flex flex-wrap items-start justify-between gap-x-4 gap-y-3 p-4">
+              <div className="min-w-0 flex-1 basis-64">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <StatusBadge status={r.status} />
+                  <span className="text-muted">
+                    {r.preferredType ? `Asked for a ${statusLabel(r.preferredType).toLowerCase()} room` : 'No preferred type'} · sent {formatDate(r.createdAt)}
+                  </span>
                 </div>
-                {r.status === 'PENDING' && (
-                  <Button variant="secondary" small onClick={() => setCancelling(r)}>
-                    Cancel request
-                  </Button>
+                {r.note && <p className="mt-2">“{r.note}”</p>}
+                {r.status === 'APPROVED' && r.roomNumber && (
+                  <p className="mt-2 text-[var(--ready)]">
+                    Allocated room {r.roomNumber}
+                    {r.typeDiffers && r.roomType ? ` (a ${statusLabel(r.roomType).toLowerCase()} room, not the type you asked for)` : ''}
+                  </p>
                 )}
+                {r.status === 'REJECTED' && r.decisionReason && <p className="mt-2 text-bad">Reason: {r.decisionReason}</p>}
+                {r.status === 'CANCELLED' && r.decisionReason && <p className="mt-2 text-muted">Your reason: {r.decisionReason}</p>}
+                {r.status === 'PENDING' && <p className="mt-2 font-medium">Number {r.queuePosition} on the waiting list</p>}
               </div>
+              {r.status === 'PENDING' && (
+                <Button variant="secondary" compact onClick={() => setCancelling(r)}>
+                  Cancel request
+                </Button>
+              )}
             </li>
           ))}
         </ul>
       )}
 
       {asking && <AskModal onClose={() => setAsking(false)} />}
-      {cancelling && (
-        <ConfirmDialog
-          title="Cancel this request?"
-          message="You lose your place on the waiting list."
-          confirmLabel="Cancel request"
-          danger
-          loading={cancel.isPending}
-          onConfirm={() => cancel.mutate(cancelling)}
-          onCancel={() => setCancelling(null)}
-        />
-      )}
+      {cancelling && <CancelModal request={cancelling} onClose={() => setCancelling(null)} />}
     </>
+  )
+}
+
+function CancelModal({ request, onClose }: { request: RoomRequest; onClose: () => void }) {
+  const toast = useToast()
+  const queryClient = useQueryClient()
+  const [reason, setReason] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const cancel = useMutation({
+    mutationFn: () => studentApi.cancel(request.id, reason),
+    onSuccess: () => {
+      toast.success('Your request is cancelled')
+      queryClient.invalidateQueries()
+      onClose()
+    },
+    onError: (err) => {
+      setError(errorMessage(err))
+      queryClient.invalidateQueries()
+    },
+  })
+  return (
+    <Modal title="Cancel this request?" onClose={onClose}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          setError(null)
+          cancel.mutate()
+        }}
+        noValidate
+        className="space-y-4"
+      >
+        <p className="text-muted">You lose your place on the waiting list (number {request.queuePosition}).</p>
+        {error && <Notice tone="bad">{error}</Notice>}
+        <TextAreaField label="Why? (optional)" maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose} disabled={cancel.isPending}>
+            Keep my request
+          </Button>
+          <Button type="submit" variant="danger" loading={cancel.isPending}>
+            Cancel request
+          </Button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 
@@ -168,11 +196,7 @@ function AskModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Request a room" onClose={onClose}>
       <form onSubmit={submit} noValidate className="space-y-4">
-        {formError && (
-          <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
-            {formError}
-          </p>
-        )}
+        {formError && <Notice tone="bad">{formError}</Notice>}
         <SelectField label="Preferred room type (optional)" value={preferred} onChange={(e) => setPreferred(e.target.value)} error={fieldErrors.type}>
           <option value="">No preference</option>
           {(types.data ?? []).map((t) => (

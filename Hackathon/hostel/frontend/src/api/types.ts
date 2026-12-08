@@ -26,6 +26,7 @@ export interface Room {
   occupied: number
   bedsLeft: number
   active: boolean
+  /** names, for the warden only */
   occupants: string[]
 }
 
@@ -34,7 +35,8 @@ export interface RoomInput {
   floor: number | ''
   type: string
   capacity: number | ''
-  active: boolean
+  /** left out of an edit that does not touch it, so a closed room stays closed */
+  active?: boolean
 }
 
 export interface RoomRequest {
@@ -44,12 +46,19 @@ export interface RoomRequest {
   preferredType: RoomType | null
   note: string | null
   status: RequestStatus
+  /** 1-based place on the waiting list, only while pending */
   queuePosition: number | null
   createdAt: string
+  /** the warden who decided, or the student who cancelled */
   decidedBy: string | null
   decidedAt: string | null
   decisionReason: string | null
   roomNumber: string | null
+  roomType: RoomType | null
+  /** how many earlier requests were passed over when this one was approved */
+  skippedAhead: number
+  /** the room given is not the type the student asked for */
+  typeDiffers: boolean
 }
 
 export interface Allocation {
@@ -64,6 +73,10 @@ export interface Allocation {
   allocatedBy: string
   vacatedAt: string | null
   active: boolean
+  vacatedBy: string | null
+  vacateReason: string | null
+  /** the room number the student came from, when this stay began with a move */
+  movedFrom: string | null
 }
 
 export interface TypeOccupancy {
@@ -82,4 +95,7 @@ export interface Dashboard {
   pendingRequests: number
   fullRooms: number
   byType: TypeOccupancy[]
+  closedRooms: number
+  residentsInClosedRooms: number
+  oldestPendingAt: string | null
 }

@@ -1,83 +1,106 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { errorMessage } from '../../api/client'
-import { adminApi } from '../../api/endpoints'
+import { adminApi, PAGE_SIZE } from '../../api/endpoints'
 import type { Allocation } from '../../api/types'
-import { useToast } from '../../components/Toast'
-import { Button, ConfirmDialog, EmptyState, ErrorState, formatDate, LoadingState, PageHeader, StatusBadge, statusLabel } from '../../components/ui'
+import { Pager, SearchBox } from '../../components/parts'
+import { LeaveModal, MoveModal } from '../../components/ResidentActions'
+import { Button, EmptyState, ErrorState, LoadingState, PageHeader, Segmented, StatusBadge } from '../../components/ui'
+import { formatDay, statusLabel } from '../../format'
+import { useDebounced } from '../../hooks'
+
+type View = 'living' | 'history'
 
 export function ResidentsPage() {
-  const toast = useToast()
-  const queryClient = useQueryClient()
-  const [showPast, setShowPast] = useState(false)
-  const [leaving, setLeaving] = useState<Allocation | null>(null)
-  const list = useQuery({ queryKey: ['admin', 'allocations', showPast], queryFn: () => adminApi.allocations(!showPast), placeholderData: (previous) => previous })
+  const [view, setView] = useState<View>('living')
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(0)
+  const [action, setAction] = useState<{ kind: 'move' | 'leave'; stay: Allocation } | null>(null)
+  const term = useDebounced(search.trim())
 
-  const vacate = useMutation({
-    mutationFn: (a: Allocation) => adminApi.vacate(a.id),
-    onSuccess: (a) => toast.success(`${a.studentName} has left room ${a.roomNumber}`),
-    onError: (err) => toast.error(errorMessage(err)),
-    onSettled: () => {
-      setLeaving(null)
-      queryClient.invalidateQueries()
-    },
+  const list = useQuery({
+    queryKey: ['admin', 'allocations', view, term, page],
+    queryFn: () => adminApi.allocations({ activeOnly: view === 'living', search: term || undefined, page, size: PAGE_SIZE }),
+    placeholderData: (previous) => previous,
   })
+  const rows = list.data ?? []
 
   return (
     <>
-      <PageHeader
-        title="Residents"
-        subtitle="Who lives where. Vacate a room when a student leaves."
-        actions={
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            <input type="checkbox" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} />
-            Include past residents
-          </label>
-        }
-      />
+      <PageHeader title="Residents" subtitle="Who lives where, and every stay that has ended." />
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-line">
+        <Segmented
+          label="Show"
+          value={view}
+          onChange={(v) => {
+            setView(v)
+            setPage(0)
+          }}
+          options={[
+            { value: 'living', label: 'Living here now' },
+            { value: 'history', label: 'All stays' },
+          ]}
+        />
+        <div className="w-full pb-3 sm:w-auto sm:min-w-72">
+          <SearchBox
+            label="Search by student or room"
+            value={search}
+            onChange={(v) => {
+              setSearch(v)
+              setPage(0)
+            }}
+          />
+        </div>
+      </div>
+
       {list.isPending ? (
         <LoadingState />
       ) : list.isError ? (
         <ErrorState message={errorMessage(list.error)} onRetry={() => list.refetch()} />
-      ) : list.data.length === 0 ? (
-        <EmptyState title="Nobody is living in the hostel yet" />
+      ) : rows.length === 0 ? (
+        <EmptyState title={term ? 'Nobody matches that search' : 'No residents yet'} hint={term ? 'Try a name or a room number.' : undefined} />
       ) : (
-        <ul className="space-y-3">
-          {list.data.map((a) => (
-            <li key={a.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="font-medium text-slate-900">{a.studentName}</p>
-                  <StatusBadge status={a.active ? 'ACTIVE' : 'CLOSED'} />
+        <ul className="space-y-2">
+          {rows.map((a) => (
+            <li key={a.id} className="card flex flex-wrap items-start justify-between gap-x-4 gap-y-3 p-4">
+              <div className="min-w-0 flex-1 basis-64">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <h2 className="text-base font-semibold">{a.studentName}</h2>
+                  <StatusBadge status={a.active ? 'LIVING' : 'LEFT'} label={a.active ? 'Living here' : 'Left'} />
                 </div>
-                <p className="text-sm text-slate-600">
+                <p className="mt-1 text-muted">
                   Room {a.roomNumber} · {statusLabel(a.roomType)} · floor {a.floor}
                 </p>
-                <p className="text-xs text-slate-500">
-                  Since {formatDate(a.allocatedAt)}
-                  {a.vacatedAt && `, left ${formatDate(a.vacatedAt)}`}
+                <p className="text-muted">
+                  Since {formatDay(a.allocatedAt)}, allocated by {a.allocatedBy}
+                  {a.movedFrom ? `, moved from room ${a.movedFrom}` : ''}
                 </p>
+                {!a.active && (
+                  <p className="text-muted">
+                    Left {formatDay(a.vacatedAt)}
+                    {a.vacatedBy ? ` (recorded by ${a.vacatedBy})` : ''}
+                    {a.vacateReason ? `: ${a.vacateReason}` : ''}
+                  </p>
+                )}
               </div>
               {a.active && (
-                <Button variant="secondary" small onClick={() => setLeaving(a)}>
-                  Vacate
-                </Button>
+                <div className="flex gap-2">
+                  <Button variant="secondary" compact onClick={() => setAction({ kind: 'move', stay: a })}>
+                    Move
+                  </Button>
+                  <Button variant="secondary" compact onClick={() => setAction({ kind: 'leave', stay: a })}>
+                    Mark as left
+                  </Button>
+                </div>
               )}
             </li>
           ))}
         </ul>
       )}
-      {leaving && (
-        <ConfirmDialog
-          title="Vacate this room?"
-          message={`${leaving.studentName} leaves room ${leaving.roomNumber}. The bed becomes free for the next request.`}
-          confirmLabel="Vacate"
-          danger
-          loading={vacate.isPending}
-          onConfirm={() => vacate.mutate(leaving)}
-          onCancel={() => setLeaving(null)}
-        />
-      )}
+      <Pager page={page} onPage={setPage} count={rows.length} size={PAGE_SIZE} />
+
+      {action?.kind === 'move' && <MoveModal stay={action.stay} onClose={() => setAction(null)} />}
+      {action?.kind === 'leave' && <LeaveModal stay={action.stay} onClose={() => setAction(null)} />}
     </>
   )
 }
