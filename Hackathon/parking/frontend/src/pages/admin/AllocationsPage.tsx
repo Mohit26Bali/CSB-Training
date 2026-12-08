@@ -1,84 +1,106 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { errorMessage } from '../../api/client'
-import { adminApi } from '../../api/endpoints'
+import { adminApi, PAGE_SIZE } from '../../api/endpoints'
 import type { Allocation } from '../../api/types'
-import { floorLabel } from '../../components/SlotMap'
-import { useToast } from '../../components/Toast'
-import { Button, ConfirmDialog, EmptyState, ErrorState, formatDate, LoadingState, PageHeader, StatusBadge } from '../../components/ui'
+import { MoveModal, ReleaseModal } from '../../components/AllocationActions'
+import { Pager, SearchBox } from '../../components/parts'
+import { Button, EmptyState, ErrorState, LoadingState, PageHeader, Segmented, StatusBadge } from '../../components/ui'
+import { floorName, formatDay } from '../../format'
+import { useDebounced } from '../../hooks'
+
+type View = 'now' | 'history'
 
 export function AllocationsPage() {
-  const toast = useToast()
-  const queryClient = useQueryClient()
-  const [showPast, setShowPast] = useState(false)
-  const [releasing, setReleasing] = useState<Allocation | null>(null)
-  const list = useQuery({ queryKey: ['admin', 'allocations', showPast], queryFn: () => adminApi.allocations(!showPast), placeholderData: (previous) => previous })
+  const [view, setView] = useState<View>('now')
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(0)
+  const [action, setAction] = useState<{ kind: 'move' | 'release'; stay: Allocation } | null>(null)
+  const term = useDebounced(search.trim())
 
-  const release = useMutation({
-    mutationFn: (a: Allocation) => adminApi.release(a.id),
-    onSuccess: (a) => toast.success(`Slot ${a.slotCode} is free again`),
-    onError: (err) => toast.error(errorMessage(err)),
-    onSettled: () => {
-      setReleasing(null)
-      queryClient.invalidateQueries()
-    },
+  const list = useQuery({
+    queryKey: ['admin', 'allocations', view, term, page],
+    queryFn: () => adminApi.allocations({ activeOnly: view === 'now', search: term || undefined, page, size: PAGE_SIZE }),
+    placeholderData: (previous) => previous,
   })
+  const rows = list.data ?? []
 
   return (
     <>
-      <PageHeader
-        title="Allocations"
-        subtitle="Who holds which slot. Release a slot when the allocation ends."
-        actions={
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            <input type="checkbox" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} />
-            Include released
-          </label>
-        }
-      />
+      <PageHeader title="Allocations" subtitle="Who holds which slot, and every allocation that has ended." />
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-line">
+        <Segmented
+          label="Show"
+          value={view}
+          onChange={(v) => {
+            setView(v)
+            setPage(0)
+          }}
+          options={[
+            { value: 'now', label: 'Parked now' },
+            { value: 'history', label: 'All allocations' },
+          ]}
+        />
+        <div className="w-full pb-3 sm:w-auto sm:min-w-72">
+          <SearchBox
+            label="Search by employee, vehicle or slot"
+            value={search}
+            onChange={(v) => {
+              setSearch(v)
+              setPage(0)
+            }}
+          />
+        </div>
+      </div>
+
       {list.isPending ? (
         <LoadingState />
       ) : list.isError ? (
         <ErrorState message={errorMessage(list.error)} onRetry={() => list.refetch()} />
-      ) : list.data.length === 0 ? (
-        <EmptyState title="No slots are allocated" />
+      ) : rows.length === 0 ? (
+        <EmptyState title={term ? 'Nothing matches that search' : 'No allocations yet'} hint={term ? 'Try a name, a vehicle number or a slot code.' : undefined} />
       ) : (
-        <ul className="space-y-3">
-          {list.data.map((a) => (
-            <li key={a.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="font-medium text-slate-900">{a.employeeName}</p>
-                  <StatusBadge status={a.active ? 'ACTIVE' : 'CLOSED'} />
+        <ul className="space-y-2">
+          {rows.map((a) => (
+            <li key={a.id} className="card flex flex-wrap items-start justify-between gap-x-4 gap-y-3 p-4">
+              <div className="min-w-0 flex-1 basis-64">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <h2 className="text-base font-semibold">{a.employeeName}</h2>
+                  <StatusBadge status={a.active ? 'PARKED' : 'ENDED'} label={a.active ? 'Parked now' : 'Ended'} />
                 </div>
-                <p className="text-sm text-slate-600">
-                  Slot {a.slotCode} · {floorLabel(a.floor)} · <span className="font-mono">{a.vehicleNumber}</span>
+                <p className="mt-1 text-muted">
+                  Slot {a.slotCode} · {floorName(a.floor).toLowerCase()} · vehicle {a.vehicleNumber}
                 </p>
-                <p className="text-xs text-slate-500">
-                  Since {formatDate(a.allocatedAt)}
-                  {a.releasedAt && `, released ${formatDate(a.releasedAt)} by ${a.releasedBy}`}
+                <p className="text-muted">
+                  Since {formatDay(a.allocatedAt)}, allocated by {a.allocatedBy}
+                  {a.movedFrom ? `, moved from slot ${a.movedFrom}` : ''}
                 </p>
+                {!a.active && (
+                  <p className="text-muted">
+                    Ended {formatDay(a.releasedAt)}
+                    {a.releasedBy ? ` (recorded by ${a.releasedBy})` : ''}
+                    {a.releaseReason ? `: ${a.releaseReason}` : ''}
+                  </p>
+                )}
               </div>
               {a.active && (
-                <Button variant="secondary" small onClick={() => setReleasing(a)}>
-                  Release
-                </Button>
+                <div className="flex gap-2">
+                  <Button variant="secondary" compact onClick={() => setAction({ kind: 'move', stay: a })}>
+                    Move
+                  </Button>
+                  <Button variant="secondary" compact onClick={() => setAction({ kind: 'release', stay: a })}>
+                    Release
+                  </Button>
+                </div>
               )}
             </li>
           ))}
         </ul>
       )}
-      {releasing && (
-        <ConfirmDialog
-          title="Release this slot?"
-          message={`${releasing.employeeName} loses slot ${releasing.slotCode}. It becomes free for the next request.`}
-          confirmLabel="Release"
-          danger
-          loading={release.isPending}
-          onConfirm={() => release.mutate(releasing)}
-          onCancel={() => setReleasing(null)}
-        />
-      )}
+      <Pager page={page} onPage={setPage} count={rows.length} size={PAGE_SIZE} />
+
+      {action?.kind === 'move' && <MoveModal stay={action.stay} onClose={() => setAction(null)} />}
+      {action?.kind === 'release' && <ReleaseModal stay={action.stay} onClose={() => setAction(null)} />}
     </>
   )
 }

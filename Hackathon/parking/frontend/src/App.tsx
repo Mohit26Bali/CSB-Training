@@ -2,12 +2,12 @@ import { Link, Navigate, Route, Routes } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
 import { homePathFor, RequireRole } from './auth/RequireRole'
 import { Layout } from './components/Layout'
-import { AdminDashboardPage } from './pages/admin/AdminDashboardPage'
-import { AdminRequestsPage } from './pages/admin/AdminRequestsPage'
-import { AdminSlotsPage } from './pages/admin/AdminSlotsPage'
 import { AllocationsPage } from './pages/admin/AllocationsPage'
+import { LotPage } from './pages/admin/LotPage'
+import { RequestsPage } from './pages/admin/RequestsPage'
+import { SlotsAdminPage } from './pages/admin/SlotsAdminPage'
+import { FreeSlotsPage } from './pages/employee/FreeSlotsPage'
 import { MyParkingPage } from './pages/employee/MyParkingPage'
-import { SlotsPage } from './pages/employee/SlotsPage'
 import { LoginPage } from './pages/LoginPage'
 import { RegisterPage } from './pages/RegisterPage'
 
@@ -18,13 +18,13 @@ function Home() {
 
 function NotFound() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-2 px-4 text-center">
-      <p className="text-5xl font-semibold text-slate-300">404</p>
-      <p className="text-slate-600">That page doesn’t exist.</p>
-      <Link to="/" className="font-medium text-brand-700 hover:underline">
-        Go home
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-3 px-4 text-center">
+      <p className="font-display text-6xl font-medium text-muted">404</p>
+      <h1 className="text-xl font-semibold">That page doesn’t exist</h1>
+      <Link to="/" className="btn btn-secondary">
+        Go to the start
       </Link>
-    </div>
+    </main>
   )
 }
 
@@ -38,16 +38,16 @@ export default function App() {
       <Route element={<RequireRole role="EMPLOYEE" />}>
         <Route element={<Layout />}>
           <Route path="/my-parking" element={<MyParkingPage />} />
-          <Route path="/slots" element={<SlotsPage />} />
+          <Route path="/slots" element={<FreeSlotsPage />} />
         </Route>
       </Route>
 
       <Route element={<RequireRole role="PARKING_ADMIN" />}>
         <Route element={<Layout />}>
-          <Route path="/admin" element={<AdminDashboardPage />} />
-          <Route path="/admin/requests" element={<AdminRequestsPage />} />
-          <Route path="/admin/slots" element={<AdminSlotsPage />} />
+          <Route path="/admin" element={<LotPage />} />
+          <Route path="/admin/requests" element={<RequestsPage />} />
           <Route path="/admin/allocations" element={<AllocationsPage />} />
+          <Route path="/admin/slots" element={<SlotsAdminPage />} />
         </Route>
       </Route>
 

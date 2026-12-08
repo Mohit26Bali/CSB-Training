@@ -47,6 +47,13 @@ export interface ParkingRequest {
   decidedAt: string | null
   decisionReason: string | null
   slotCode: string | null
+  slotFloor: number | null
+  /** how many earlier requests were passed over when this one was approved */
+  skippedAhead: number
+  /** the slot given is not on the floor the employee asked for */
+  floorDiffers: boolean
+  /** the slot given is a reserved bay */
+  slotReserved: boolean
 }
 
 export interface Allocation {
@@ -62,6 +69,10 @@ export interface Allocation {
   releasedAt: string | null
   releasedBy: string | null
   active: boolean
+  releaseReason: string | null
+  /** the code of the slot the employee came from, when this stay began with a move */
+  movedFrom: string | null
+  slotStatus: SlotStatus
 }
 
 export interface FloorStats {
@@ -69,6 +80,8 @@ export interface FloorStats {
   slots: number
   occupied: number
   free: number
+  reserved: number
+  maintenance: number
 }
 
 export interface Dashboard {
@@ -80,4 +93,6 @@ export interface Dashboard {
   occupancyPercent: number
   pendingRequests: number
   byFloor: FloorStats[]
+  reservedInUse: number
+  oldestPendingAt: string | null
 }
