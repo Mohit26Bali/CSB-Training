@@ -62,6 +62,12 @@ Date: 2026-12-08. Commits (local): `9c0aa56` Phases 0 and 1 (backend), then the 
 * "Waiting" and "Pending" are the same status: the hotel's screens say "Waiting", the guest's say "Waiting for the hotel to confirm".
 * **Deleted:** `public/banner/*.jpg` and `src/look.ts`. The front end is detached from `tools/apply_look.py`.
 
-## 5. What Phase 3 needs
+## 5. Decision: Phases 3 and 4 skipped
 
-Q1 (how the hotel chooses between two requests) and Q5 (the cancellation policy) matter most.
+On 2026-12-08 the owner closed the project after Phases 0 to 2. Phase 3 (how the hotel chooses between requests, limits on requests and how far ahead, lapsing requests, a cancellation policy, pricing rules, notifications) and Phase 4 (migrations, cookie sign-in, Docker and automated builds, registration rate limit) were **not** built. They are listed as known limitations in the README.
+
+Still the owner's to do: check the new indexes on an existing MySQL database, and push.
+
+## 6. If the work is picked up again
+
+Start with Q1 (how the hotel chooses between two requests for one room) and Q5 (the cancellation policy).

@@ -163,11 +163,20 @@ and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `
 
 ## Known limitations
 
-- No payments, taxes or rate plans; the price is nights times the room's nightly price, fixed when the request is made.
+The project is closed after Phases 0 to 2 of the review in `docs/review`. Phases 3 and 4 were **skipped** (decided 2026-12-08), so these remain.
+
+**Features that would need business decisions (Phase 3):**
+
+- No payments, taxes or rate plans; the price is nights times the room's nightly price, fixed when the request is made. No weekend or seasonal prices, deposit or minimum stay.
 - A pending request does not expire; there is no limit on how many requests a guest may send or how far ahead a stay may be booked.
-- Cancellation is free for every guest and room until the day before check-in; there is no fee, deposit or minimum stay.
+- When two guests ask for one room, the hotel chooses; confirming one releases the other automatically, and the released guest is not notified.
+- Cancellation is free for every guest and room until the day before check-in; there is no fee, and a guest cannot cancel on the check-in day.
 - No notification when a request is confirmed or released.
 - "Booked this month" counts confirmed stays that check in this month, including those still to come; money received is not tracked.
+
+**Quality work not done (Phase 4):**
+
 - Tables are managed by Hibernate (`ddl-auto=update`); there are no migrations, and the new indexes have only been exercised on H2.
-- Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.
+- Login throttling is in memory, so it resets on restart; registration has no rate limit.
+- No Docker setup and no automated builds.
