@@ -159,12 +159,20 @@ and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `
 
 ## Known limitations
 
+The project is closed after Phases 0 to 2 of the review in `docs/review`. Phases 3 and 4 were **skipped** (decided 2026-12-08), so these remain.
+
+**Features that would need business decisions (Phase 3):**
+
 - A reservation does not expire on its own; the desk or the member cancels it. The desk list shows how long each has waited.
 - The desk is warned, not stopped, when it issues a book to a member who has a book overdue.
 - Fines are recorded at return and grow without a ceiling; payment, waiving and a cap are not modelled.
 - No renewals, no waiting queue for books that are all out, no lost or damaged state, and a book cannot be withdrawn from the catalogue.
 - One loan period and one limit for every member; no notifications.
 - Anyone can register as a member.
+
+**Quality work not done (Phase 4):**
+
 - Tables are managed by Hibernate (`ddl-auto=update`); there are no migrations, and the new cancellation columns and indexes have only been exercised on H2.
-- Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.
+- Login throttling is in memory, so it resets on restart; registration has no rate limit.
+- No Docker setup and no automated builds.

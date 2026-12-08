@@ -63,6 +63,12 @@ Date: 2026-12-08. Commits (local): `32d7dc2` Phases 0 and 1 (backend), then the 
 * "Waiting" counts whole calendar days from the day of the reservation, in the library's time zone.
 * **Deleted:** `public/banner/*.jpg` and `src/look.ts`. The front end is detached from `tools/apply_look.py`.
 
-## 5. What Phase 3 needs
+## 5. Decision: Phases 3 and 4 skipped
 
-Q1 (how long a reservation may wait) and Q3 (are fines paid at the desk, and is there a cap) matter most.
+On 2026-12-08 the owner closed the project after Phases 0 to 2. Phase 3 (reservation expiry, blocking issue to overdue members, fine payment and a cap, renewals, a waiting list, lost books, withdrawing books, loan rules by member kind, enrolled members only, notifications) and Phase 4 (migrations, cookie sign-in, Docker and automated builds, registration rate limit) were **not** built. They are listed as known limitations in the README.
+
+Still the owner's to do: check the new nullable cancellation columns (`cancelled_by`, `cancelled_at`, `cancel_reason`) on an existing MySQL database, and push.
+
+## 6. If the work is picked up again
+
+Start with Q1 (how long a reservation may wait) and Q3 (are fines paid at the desk, and is there a cap).
