@@ -12,13 +12,17 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
 /** A guest's request for a room for [checkIn, checkOut). The check-out day itself is free for the next guest. */
 @Entity
-@Table(name = "bookings")
+@Table(name = "bookings", indexes = {
+        @Index(name = "idx_booking_room_status", columnList = "room_id, status, checkIn"),
+        @Index(name = "idx_booking_customer", columnList = "customer_id, checkIn"),
+        @Index(name = "idx_booking_status_checkin", columnList = "status, checkIn") })
 public class Booking {
 
     @Id
@@ -72,6 +76,11 @@ public class Booking {
     protected Booking() {
     }
 
+    public Booking(Room room, User customer, LocalDate checkIn, LocalDate checkOut, int guests, BigDecimal totalPrice, int nights, String specialRequests, LocalDateTime createdAt) {
+        this(room, customer, checkIn, checkOut, guests, totalPrice, nights, specialRequests);
+        this.createdAt = createdAt;
+    }
+
     public Booking(Room room, User customer, LocalDate checkIn, LocalDate checkOut, int guests, BigDecimal totalPrice, int nights, String specialRequests) {
         this.room = room;
         this.customer = customer;
@@ -84,14 +93,22 @@ public class Booking {
     }
 
     public void confirm(String admin) {
+        confirm(admin, LocalDateTime.now());
+    }
+
+    public void confirm(String admin, LocalDateTime now) {
         this.status = BookingStatus.CONFIRMED;
-        this.confirmedAt = LocalDateTime.now();
+        this.confirmedAt = now;
         this.confirmedBy = admin;
     }
 
     public void cancel(String by, String reason) {
+        cancel(by, reason, LocalDateTime.now());
+    }
+
+    public void cancel(String by, String reason, LocalDateTime now) {
         this.status = BookingStatus.CANCELLED;
-        this.cancelledAt = LocalDateTime.now();
+        this.cancelledAt = now;
         this.cancelledBy = by;
         this.cancelReason = reason;
     }

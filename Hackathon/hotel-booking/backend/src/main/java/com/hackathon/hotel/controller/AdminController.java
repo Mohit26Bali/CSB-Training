@@ -53,8 +53,9 @@ public class AdminController {
 
     @GetMapping("/bookings")
     public List<BookingResponse> bookings(@RequestParam(required = false) BookingStatus status, @RequestParam(required = false) Long roomId,
-                                          @RequestParam(required = false) String search) {
-        return hotel.allBookings(status, roomId, search);
+                                          @RequestParam(required = false) String search, @RequestParam(required = false) Integer page,
+                                          @RequestParam(required = false) Integer size) {
+        return hotel.allBookings(status, roomId, search, page, size);
     }
 
     @PutMapping("/bookings/{id}/confirm")

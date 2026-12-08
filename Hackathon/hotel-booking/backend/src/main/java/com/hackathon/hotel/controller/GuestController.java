@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.hackathon.hotel.dto.BookingRequest;
 import com.hackathon.hotel.dto.BookingResponse;
 import com.hackathon.hotel.dto.ReasonBody;
+import com.hackathon.hotel.dto.ReasonBody;
 import com.hackathon.hotel.dto.RoomResponse;
 import com.hackathon.hotel.entity.BookingStatus;
 import com.hackathon.hotel.service.HotelService;
@@ -54,10 +55,19 @@ public class GuestController {
     }
 
     @GetMapping("/bookings/my")
-    public List<BookingResponse> mine(@RequestParam(required = false) BookingStatus status, Authentication authentication) {
-        return hotel.mine(authentication.getName(), status);
+    public List<BookingResponse> mine(@RequestParam(required = false) BookingStatus status, @RequestParam(required = false) String scope,
+                                      @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
+                                      Authentication authentication) {
+        return hotel.mine(authentication.getName(), status, scope, page, size);
     }
 
+    /** Cancel with the reason in the body. */
+    @PostMapping("/bookings/{id}/cancel")
+    public BookingResponse cancelWithReason(@PathVariable Long id, @Valid @RequestBody(required = false) ReasonBody body, Authentication authentication) {
+        return hotel.cancelOwn(authentication.getName(), id, body == null ? null : body.reason());
+    }
+
+    /** The older form, with the reason in the URL; kept for existing clients. */
     @DeleteMapping("/bookings/{id}")
     public BookingResponse cancel(@PathVariable Long id, @RequestParam(required = false) String reason, Authentication authentication) {
         return hotel.cancelOwn(authentication.getName(), id, reason);

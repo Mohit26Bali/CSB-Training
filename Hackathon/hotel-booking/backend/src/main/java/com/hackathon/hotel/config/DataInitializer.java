@@ -1,6 +1,7 @@
 package com.hackathon.hotel.config;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -84,8 +85,10 @@ public class DataInitializer implements CommandLineRunner {
     private final RoomRepository rooms;
     private final BookingRepository bookings;
     private final PasswordEncoder encoder;
+    private final Clock clock;
 
-    public DataInitializer(UserRepository users, RoomRepository rooms, BookingRepository bookings, PasswordEncoder encoder) {
+    public DataInitializer(UserRepository users, RoomRepository rooms, BookingRepository bookings, PasswordEncoder encoder, Clock clock) {
+        this.clock = clock;
         this.users = users;
         this.rooms = rooms;
         this.bookings = bookings;
@@ -121,8 +124,8 @@ public class DataInitializer implements CommandLineRunner {
 
     private void seedRoomsAndBookings() {
         Random random = new Random(8);
-        LocalDate today = LocalDate.now();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDate today = LocalDate.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         List<Room> saved = new ArrayList<>();
         for (Object[] r : ROOMS) {
             Room room = new Room((String) r[0], (RoomType) r[1], (Integer) r[2], BigDecimal.valueOf((Integer) r[3]), (Integer) r[4], (String) r[5], (String) r[6]);

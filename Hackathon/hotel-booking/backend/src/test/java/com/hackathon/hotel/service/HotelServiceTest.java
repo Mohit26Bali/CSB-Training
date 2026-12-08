@@ -189,7 +189,7 @@ class HotelServiceTest {
     @Test
     void guestsSeeOnlyTheirOwnBookingsWithTheirPhase() {
         book("g1", standard, 5, 8);
-        BookingResponse stay = book("g1", deluxe, 5, 8);
+        BookingResponse stay = book("g1", deluxe, 8, 10);   // one booking per night per guest, so the second room starts when the first ends
         book("g2", suite, 5, 8);
         confirm(stay);
         loginAs("g1", Role.CUSTOMER);
