@@ -58,6 +58,13 @@ export interface Loan {
   fine: number
   issuedBy: string | null
   returnedBy: string | null
+  /** whole days a reservation has waited */
+  daysWaiting: number
+  /** only on the desk's list, only for a reservation: the member still has a book overdue */
+  memberHasOverdue: boolean
+  cancelledBy: string | null
+  cancelledAt: string | null
+  cancelReason: string | null
 }
 
 export interface CategoryCount {
@@ -77,4 +84,6 @@ export interface Dashboard {
   finesCollected: number
   byCategory: CategoryCount[]
   overdueLoans: Loan[]
+  finesCharged: number
+  oldestWaiting: Loan[]
 }

@@ -1,0 +1,83 @@
+import { expect, test } from '@playwright/test'
+import { api, librarianToken, newBook, newIsbn, newMember, reserveByApi, signInLibrarian } from './helpers'
+
+test('a reservation is handed over, then taken back', async ({ page }) => {
+  const book = await newBook(1)
+  const m = await newMember()
+  await reserveByApi(m.token, book.id)
+  await signInLibrarian(page)
+  await page.goto('/desk/loans')
+  await page.getByLabel('Search').fill(m.fullname)
+  await expect(page.getByRole('listitem').filter({ hasText: book.title }).getByText('Waiting since today')).toBeVisible()
+  await page.getByRole('button', { name: `Issue ${book.title} to ${m.fullname}` }).click()
+  await expect(page.getByText(/^Issued .* due /)).toBeVisible()
+
+  await page.getByRole('group', { name: 'Which loans' }).getByRole('button', { name: 'On loan' }).click()
+  await page.getByRole('button', { name: `Take return of ${book.title} from ${m.fullname}` }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Take return' }).click()
+  await expect(page.getByText(`“${book.title}” is back on the shelf`)).toBeVisible()
+  const mine = await api<{ status: string }[]>('GET', '/loans/my?scope=history', m.token)
+  expect(mine[0].status).toBe('RETURNED')
+})
+
+test('a stale reservation is released with a reason the member can read', async ({ page }) => {
+  const book = await newBook(1)
+  const m = await newMember()
+  await reserveByApi(m.token, book.id)
+  await signInLibrarian(page)
+  await page.goto('/desk/loans')
+  await page.getByLabel('Search').fill(m.fullname)
+  await page.getByRole('button', { name: `Cancel the reservation of ${book.title} for ${m.fullname}` }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Reason (optional)').fill('Not collected within a week')
+  await dialog.getByRole('button', { name: 'Cancel reservation' }).click()
+  await expect(page.getByText(`Reservation for “${book.title}” cancelled and the copy is free`)).toBeVisible()
+  const mine = await api<{ status: string; cancelReason: string; cancelledBy: string }[]>('GET', '/loans/my?scope=history', m.token)
+  expect(mine[0]).toMatchObject({ status: 'CANCELLED', cancelReason: 'Not collected within a week', cancelledBy: 'librarian' })
+})
+
+test('a reservation from a member with an overdue book carries a warning, and is not blocked', async ({ page }) => {
+  await signInLibrarian(page)
+  await page.goto('/desk/loans')
+  await page.getByLabel('Search').fill('aarav.sharma')
+  const row = page.getByRole('listitem').filter({ has: page.getByRole('heading', { level: 2 }) }).first()
+  await expect(row.getByText('This member has a book overdue.')).toBeVisible()
+  await expect(row.getByRole('button', { name: /^Issue / })).toBeEnabled()
+})
+
+test('a book is added with a checked ISBN, and a category typed in lower case joins the existing one', async ({ page }) => {
+  const title = `E2E Added ${Date.now().toString(36)}`
+  await signInLibrarian(page)
+  await page.goto('/desk/books')
+  await page.getByRole('button', { name: 'Add a book' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Add a book' })
+  await dialog.getByLabel('Title').fill(title)
+  await dialog.getByLabel('Author').fill('Test Author')
+  await dialog.getByLabel('ISBN').fill('9780441172695')   // wrong last digit
+  await dialog.getByLabel('Category').fill('fiction')
+  await dialog.getByLabel('Copies').fill('2')
+  await dialog.getByRole('button', { name: 'Add book' }).click()
+  await expect(dialog.getByText(/does not fit the others/)).toBeVisible()
+  await dialog.getByLabel('ISBN').fill(newIsbn())
+  await dialog.getByLabel('Year (optional)').fill(String(new Date().getFullYear() + 3))
+  await dialog.getByRole('button', { name: 'Add book' }).click()
+  await expect(dialog.getByText(/cannot be published later than/)).toBeVisible()
+  await dialog.getByLabel('Year (optional)').fill('')
+  await dialog.getByRole('button', { name: 'Add book' }).click()
+  await expect(dialog).toHaveCount(0)
+  const categories = await api<string[]>('GET', '/books/categories', await librarianToken())
+  expect(categories.filter((c) => c.toLowerCase() === 'fiction')).toEqual(['Fiction'])
+})
+
+test('long lists load more on request, and the menu counts what waits at the desk', async ({ page }) => {
+  const token = await librarianToken()
+  await signInLibrarian(page)
+  await page.goto('/desk/loans')
+  await page.getByRole('group', { name: 'Which loans' }).getByRole('button', { name: 'All' }).click()
+  const rows = page.getByRole('listitem').filter({ has: page.getByRole('heading', { level: 2 }) })
+  await expect(rows).toHaveCount(20)
+  await page.getByRole('button', { name: 'Show more' }).click()
+  await expect(rows).toHaveCount(40)
+  const { reserved } = await api<{ reserved: number }>('GET', '/librarian/dashboard', token)
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: new RegExp(`^Reservations and loans ?, ${reserved} to hand over$`) })).toBeVisible()
+})

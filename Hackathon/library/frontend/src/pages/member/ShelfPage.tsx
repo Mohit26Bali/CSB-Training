@@ -1,45 +1,47 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
-import { loanApi } from '../../api/endpoints'
+import { loanApi, PAGE_SIZE } from '../../api/endpoints'
 import type { Loan } from '../../api/types'
-import { Banner, BookCover } from '../../components/BookCover'
+import { BookCover } from '../../components/BookCover'
 import { useToast } from '../../components/Toast'
-import { Button, ConfirmDialog, EmptyState, ErrorState, formatDate, formatDay, formatMoney, LoadingState, StatusBadge } from '../../components/ui'
+import { Button, EmptyState, ErrorState, LoadingState, Modal, PageHeader, StatusBadge } from '../../components/ui'
+import { formatDate, formatDay, formatMoney, plural } from '../../format'
 
 function LoanRow({ loan, onCancel }: { loan: Loan; onCancel?: () => void }) {
   return (
-    <li className={`flex overflow-hidden rounded-xl border bg-white shadow-sm ${loan.overdue ? 'border-rose-300' : 'border-slate-200'}`}>
-      <BookCover title={loan.bookTitle} author={loan.bookAuthor} category={loan.category} className="hidden w-20 shrink-0 sm:flex" />
-      <div className="flex flex-1 flex-wrap items-center justify-between gap-3 p-4">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-semibold text-slate-900">{loan.bookTitle}</h3>
-            <StatusBadge status={loan.overdue ? 'OVERDUE' : loan.status} />
-          </div>
-          <p className="text-sm text-slate-600">{loan.bookAuthor}</p>
-          {loan.status === 'RESERVED' && <p className="mt-1 text-xs text-slate-500">Reserved {formatDate(loan.reservedAt)}. Collect it from the desk.</p>}
-          {loan.status === 'ISSUED' && loan.dueDate && (
-            <p className={`mt-1 text-sm ${loan.overdue ? 'font-medium text-rose-700' : 'text-slate-600'}`}>
-              {loan.overdue
-                ? `${loan.daysOverdue} day${loan.daysOverdue === 1 ? '' : 's'} overdue (due ${formatDay(loan.dueDate)}). Fine so far ${formatMoney(loan.fine)}`
-                : `Due ${formatDay(loan.dueDate)}`}
-            </p>
-          )}
-          {loan.status === 'RETURNED' && (
-            <p className="mt-1 text-xs text-slate-500">
-              Returned {formatDate(loan.returnedAt)}
-              {loan.fine > 0 && `, fine paid ${formatMoney(loan.fine)}`}
-            </p>
-          )}
-        </div>
-        {onCancel && (
-          <Button variant="secondary" small onClick={onCancel}>
-            Cancel reservation
-          </Button>
+    <li className="flex flex-wrap items-center gap-4 p-4">
+      <BookCover title={loan.bookTitle} author={loan.bookAuthor} category={loan.category} className="hidden h-24 w-16 shrink-0 sm:flex" />
+      <div className="min-w-0 flex-1 basis-60 space-y-0.5">
+        <h3 className="flex flex-wrap items-center gap-3 font-display text-xl font-medium">
+          {loan.bookTitle} <StatusBadge status={loan.overdue ? 'OVERDUE' : loan.status} />
+        </h3>
+        <p>{loan.bookAuthor}</p>
+        {loan.status === 'RESERVED' && <p className="text-muted">Reserved {formatDate(loan.reservedAt)}. Collect it from the desk.</p>}
+        {loan.status === 'ISSUED' && loan.dueDate && (
+          <p className={loan.overdue ? 'font-semibold text-bad' : 'font-medium'}>
+            {loan.overdue ? `${plural(loan.daysOverdue, 'day')} overdue (due ${formatDay(loan.dueDate)}). Fine so far ${formatMoney(loan.fine)}.` : `Due ${formatDay(loan.dueDate)}`}
+          </p>
+        )}
+        {loan.status === 'RETURNED' && (
+          <p className="text-muted">
+            Returned {formatDate(loan.returnedAt)}
+            {loan.fine > 0 && `. A fine of ${formatMoney(loan.fine)} was charged.`}
+          </p>
+        )}
+        {loan.status === 'CANCELLED' && (
+          <p className="text-muted">
+            Cancelled by {loan.cancelledBy === loan.memberUsername ? 'you' : 'the library desk'}
+            {loan.cancelReason && `: ${loan.cancelReason}`}
+          </p>
         )}
       </div>
+      {onCancel && (
+        <Button variant="secondary" compact onClick={onCancel} aria-label={`Cancel reservation for ${loan.bookTitle}`}>
+          Cancel reservation
+        </Button>
+      )}
     </li>
   )
 }
@@ -48,7 +50,13 @@ export function ShelfPage() {
   const toast = useToast()
   const queryClient = useQueryClient()
   const [cancelling, setCancelling] = useState<Loan | null>(null)
-  const loans = useQuery({ queryKey: ['loans', 'mine'], queryFn: () => loanApi.mine() })
+  const active = useQuery({ queryKey: ['loans', 'mine', 'active'], queryFn: () => loanApi.mine('active') })
+  const history = useInfiniteQuery({
+    queryKey: ['loans', 'mine', 'history'],
+    queryFn: ({ pageParam }) => loanApi.mine('history', pageParam, PAGE_SIZE),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => (last.length === PAGE_SIZE ? pages.length : undefined),
+  })
 
   const cancel = useMutation({
     mutationFn: (l: Loan) => loanApi.cancel(l.id),
@@ -60,74 +68,99 @@ export function ShelfPage() {
     },
   })
 
-  if (loans.isPending) return <LoadingState />
-  if (loans.isError) return <ErrorState message={errorMessage(loans.error)} onRetry={() => loans.refetch()} />
+  if (active.isPending) return <LoadingState />
+  if (active.isError) return <ErrorState message={errorMessage(active.error)} onRetry={() => active.refetch()} />
 
-  const out = loans.data.filter((l) => l.status === 'ISSUED')
-  const reserved = loans.data.filter((l) => l.status === 'RESERVED')
-  const history = loans.data.filter((l) => l.status === 'RETURNED' || l.status === 'CANCELLED')
+  const out = active.data.filter((l) => l.status === 'ISSUED').sort((a, b) => Number(b.overdue) - Number(a.overdue) || (a.dueDate ?? '').localeCompare(b.dueDate ?? ''))
+  const reserved = active.data.filter((l) => l.status === 'RESERVED')
   const owed = out.reduce((sum, l) => sum + l.fine, 0)
+  const past = history.data?.pages.flat() ?? []
 
   return (
     <>
-      <Banner src="/banner/reading.jpg" title="My shelf" text="What you have, what is waiting for you and what you have read." />
+      <PageHeader title="My shelf" subtitle="What you have, what is waiting for you and what you have read." />
 
-      {owed > 0 && (
-        <p role="alert" className="mb-6 rounded-lg bg-rose-50 px-4 py-3 text-sm text-rose-800">
+      {out.some((l) => l.overdue) && (
+        <p role="alert" className="mb-6 border border-bad bg-bad-soft p-4 font-medium text-bad">
           You have overdue books. Return them to stop the fine growing (now {formatMoney(owed)}). You cannot reserve more books until then.
         </p>
       )}
 
-      <h2 className="mb-3 text-lg font-semibold text-slate-900">On loan ({out.length})</h2>
-      {out.length === 0 ? (
-        <EmptyState
-          title="Nothing on loan"
-          action={
-            <Link to="/catalogue" className="font-medium text-brand-700 hover:underline">
-              Browse the catalogue
-            </Link>
-          }
-        />
-      ) : (
-        <ul className="space-y-3">
-          {out.map((l) => (
-            <LoanRow key={l.id} loan={l} />
-          ))}
-        </ul>
-      )}
+      <section aria-labelledby="out" className="mb-8">
+        <h2 id="out" className="mb-2 font-display text-2xl font-medium">
+          On loan ({out.length})
+        </h2>
+        {out.length === 0 ? (
+          <EmptyState
+            title="Nothing on loan"
+            action={
+              <Link to="/catalogue" className="btn btn-secondary">
+                Browse the catalogue
+              </Link>
+            }
+          />
+        ) : (
+          <ul className="card divide-y divide-line">
+            {out.map((l) => (
+              <LoanRow key={l.id} loan={l} />
+            ))}
+          </ul>
+        )}
+      </section>
 
-      <h2 className="mb-3 mt-8 text-lg font-semibold text-slate-900">Reserved ({reserved.length})</h2>
-      {reserved.length === 0 ? (
-        <p className="text-sm text-slate-500">No reservations waiting at the desk.</p>
-      ) : (
-        <ul className="space-y-3">
-          {reserved.map((l) => (
-            <LoanRow key={l.id} loan={l} onCancel={() => setCancelling(l)} />
-          ))}
-        </ul>
-      )}
+      <section aria-labelledby="reserved" className="mb-8">
+        <h2 id="reserved" className="mb-2 font-display text-2xl font-medium">
+          Reserved ({reserved.length})
+        </h2>
+        {reserved.length === 0 ? (
+          <p className="text-muted">No reservations waiting at the desk.</p>
+        ) : (
+          <ul className="card divide-y divide-line">
+            {reserved.map((l) => (
+              <LoanRow key={l.id} loan={l} onCancel={() => setCancelling(l)} />
+            ))}
+          </ul>
+        )}
+      </section>
 
-      <h2 className="mb-3 mt-8 text-lg font-semibold text-slate-900">History</h2>
-      {history.length === 0 ? (
-        <p className="text-sm text-slate-500">Nothing yet.</p>
-      ) : (
-        <ul className="space-y-3">
-          {history.map((l) => (
-            <LoanRow key={l.id} loan={l} />
-          ))}
-        </ul>
-      )}
+      <section aria-labelledby="history">
+        <h2 id="history" className="mb-2 font-display text-2xl font-medium">
+          History
+        </h2>
+        {history.isPending ? (
+          <LoadingState />
+        ) : history.isError ? (
+          <ErrorState message={errorMessage(history.error)} onRetry={() => history.refetch()} />
+        ) : past.length === 0 ? (
+          <p className="text-muted">Returned and cancelled books show up here.</p>
+        ) : (
+          <ul className="card divide-y divide-line">
+            {past.map((l) => (
+              <LoanRow key={l.id} loan={l} />
+            ))}
+          </ul>
+        )}
+        {history.hasNextPage && (
+          <div className="mt-6 flex justify-center">
+            <Button variant="secondary" loading={history.isFetchingNextPage} onClick={() => history.fetchNextPage()}>
+              Show more
+            </Button>
+          </div>
+        )}
+      </section>
 
       {cancelling && (
-        <ConfirmDialog
-          title="Cancel this reservation?"
-          message={`“${cancelling.bookTitle}” goes back on the shelf for other readers.`}
-          confirmLabel="Cancel reservation"
-          danger
-          loading={cancel.isPending}
-          onConfirm={() => cancel.mutate(cancelling)}
-          onCancel={() => setCancelling(null)}
-        />
+        <Modal title="Cancel this reservation?" onClose={() => setCancelling(null)} dismissOnBackdrop>
+          <p className="text-muted">The copy of “{cancelling.bookTitle}” goes back on the shelf for other members.</p>
+          <div className="mt-5 flex flex-wrap justify-end gap-3">
+            <Button variant="secondary" onClick={() => setCancelling(null)} disabled={cancel.isPending}>
+              Keep it
+            </Button>
+            <Button variant="danger" loading={cancel.isPending} onClick={() => cancel.mutate(cancelling)}>
+              Cancel reservation
+            </Button>
+          </div>
+        </Modal>
       )}
     </>
   )

@@ -34,8 +34,8 @@ Without the profile the app needs `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET`,
 
 ## Features
 
-- **Member:** search the catalogue by title, author or ISBN, filter by category or "only books I can reserve now"; reserve a copy; cancel a reservation; a shelf with books on loan (due dates, overdue days and the fine so far), reservations waiting at the desk and a history.
-- **Librarian:** a desk dashboard (books to hand over, on loan, overdue with the fine, fines collected, stock by category); a work list of reservations and loans with search; issue a reserved book (due in 14 days); take a book back (a late fine of 5 rupees a day is recorded); add books and change their details and number of copies.
+- **Member:** search the catalogue by title, author or ISBN, filter by category or "only books I can reserve now", 20 books at a time; reserve a copy; cancel a reservation; a shelf that puts what needs action first (overdue books with the fine so far, reservations waiting at the desk), then books on loan, then a history a page at a time.
+- **Librarian:** a desk with the work in the order it needs doing: reservations waiting longest, overdue books, stock by category; a list of reservations and loans (to hand over, overdue, on loan, returned, cancelled) with search and paging; issue a reserved book (due in 14 days) and **cancel a reservation** (the member sees who and why); a flag on a reservation whose member has a book overdue (a warning only: the desk decides); take a book back (a late fine of 5 rupees a day is **recorded**; payment is not tracked); add books and change their details and number of copies.
 - Due-date calculation, overdue indicator and category search (the case's bonus features).
 
 ## Business rules
@@ -45,10 +45,11 @@ Without the profile the app needs `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET`,
 | A book with no free copy cannot be reserved (reserved and issued copies are both held) | `409` |
 | A member cannot reserve the same book twice while a reservation or loan of it is active | `409` |
 | A member can hold at most 3 books (reserved or on loan) and cannot reserve while they have an overdue book | `400` |
-| Returned and cancelled books free their copy straight away | automatic |
+| Returned and cancelled books free their copy straight away. The librarian can cancel a reservation that was never collected | automatic |
+| "Today" for due dates and fines is read in the library's time zone (`APP_TIMEZONE`, default `Asia/Kolkata`) | automatic |
 | Only a reservation can be cancelled, only by its owner; only a reservation can be issued; only an issued book can be returned | `409` / `403` |
 | Due date is 14 days after issue; each day late costs 5 rupees, charged when the book is returned | configurable in `application.properties` |
-| ISBN must be 10 or 13 digits and unique; the number of copies cannot be lowered below those reserved or on loan | `400` field error |
+| ISBN must be 10 or 13 digits with a correct check digit, and unique; the publication year cannot be later than next year; a category typed in another spelling joins the existing one; the number of copies cannot be lowered below those reserved or on loan | `400` field error |
 | Only librarians manage books and loans; only members reserve | `403` |
 
 **Concurrency:** every change to a book's copies takes a row lock on the book (under `READ_COMMITTED`) and the member's own limit is counted under a lock on the member, so when many members go for the last copy exactly one gets it, a double click reserves once, five parallel reservations by one member stop at the limit of 3, and two desks cannot issue the same reservation. The tests check all four with parallel threads.
@@ -65,17 +66,19 @@ All endpoints except login and register need `Authorization: Bearer <token>`.
 | POST | /api/auth/login | public | Log in, returns a token |
 | POST | /api/auth/register | public | Create an account (always the lowest role) |
 | GET | /api/auth/me | any | Current user |
-| GET | /api/books?search=&category=&availableOnly= | any | Catalogue with availability and own reservation |
+| GET | /api/books?search=&category=&availableOnly=&page=&size= | any | Catalogue with availability and own reservation, by title. `page` (from 0) and `size` (1 to 100) are optional; without them every match is returned |
 | GET | /api/books/categories | any | Categories |
 | POST | /api/loans | MEMBER | Reserve `{bookId}` |
-| GET | /api/loans/my?status= | MEMBER | Own reservations and loans |
+| GET | /api/loans/my?status=&scope=&page=&size= | MEMBER | Own reservations and loans, newest first. `scope`: `all` (default), `active` or `history` |
 | DELETE | /api/loans/{id} | MEMBER | Cancel own reservation |
-| GET | /api/librarian/loans?status=&search= | LIBRARIAN | All reservations and loans |
+| GET | /api/librarian/loans?status=&search=&overdueOnly=&oldestFirst=&page=&size= | LIBRARIAN | All reservations and loans, newest first. `overdueOnly`: issued books past their due date, longest first. `oldestFirst`: longest-waiting reservation first. A reservation carries `daysWaiting` and `memberHasOverdue` |
 | PUT | /api/librarian/loans/{id}/issue | LIBRARIAN | Hand over a reserved book |
+| PUT | /api/librarian/loans/{id}/cancel | LIBRARIAN | Cancel a reservation, `{reason?}` in the body (the member sees it) |
 | PUT | /api/librarian/loans/{id}/return | LIBRARIAN | Take a book back (records any fine) |
 | POST | /api/librarian/books | LIBRARIAN | Add a book `{title, author, isbn, category, description?, publishedYear?, totalCopies}` |
 | PUT | /api/librarian/books/{id} | LIBRARIAN | Edit a book |
-| GET | /api/librarian/dashboard | LIBRARIAN | Counts, overdue list, stock by category |
+| GET | /api/librarian/dashboard | LIBRARIAN | Counts, overdue list, longest-waiting reservations, stock by category. `finesCharged` (also `finesCollected`, its older name) is the sum of fines recorded at return |
+| GET | /api/health | public | `{"status":"UP"}` |
 
 Errors share one shape, and validation errors list each bad field so the UI can mark the right input:
 
@@ -99,7 +102,8 @@ backend/src/main/java/com/hackathon/library
 ├── entity        User, Book, Loan, Role, LoanStatus
 ├── dto           requests and responses, ErrorResponse
 └── exception     GlobalExceptionHandler and the business exceptions
-frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav, demo accounts)
+frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav) · index.css (design tokens)
+                  devAccounts.ts (demo logins, development builds only)
 ```
 
 Controllers handle HTTP only, services hold the business rules, repositories only query.
@@ -109,7 +113,7 @@ Data processing in the services uses Java Streams. Tables are created by Hiberna
 
 ```bash
 cd backend
-./mvnw test        # 31 tests on in-memory H2 (no MySQL needed): search, reservation rules and limits, issue and return, fines, books, dashboard, roles, parallel reservations
+./mvnw test        # 47 tests on in-memory H2 (no MySQL needed): search, reservation rules and limits, issue and return, fines, books, dashboard, roles, parallel reservations
 ```
 
 API walkthrough with the Postman CLI (backend must be running; the run is repeatable):
@@ -120,11 +124,33 @@ postman collection run docs/postman/Library.postman_collection.json
 
 It runs 49 requests (74 assertions). It registers fresh members and adds a uniquely titled book each run, so it can be run many times. You can also import the file into the Postman app.
 
+Front end:
+
+```bash
+cd frontend
+npm test           # 6 unit tests: words, dates, rupees
+npm run e2e        # 31 browser tests (below)
+npm run lint
+npm run build      # type-check and production build
+```
+
+**Browser tests** (`frontend/e2e`, Playwright, using the Edge or Chrome already on your machine; set `PW_CHANNEL=chrome` for Chrome).
+`npm run e2e` starts its own backend on in-memory H2 with the demo data (no MySQL, no credentials) and the Vite dev server, so ports
+8116 and 5116 must be free. It covers reserving and cancelling, a book with no free copy, the dash search, a reservation released by the
+desk, handing over and taking back, the overdue warning, a book added with a checked ISBN, paging, layout at 390, 768, 1024 and 1440 px
+(no sideways scroll, nothing under 44 px to tap), accessibility (axe, WCAG 2.2 AA, light and dark) and dialog and keyboard use.
+
 ## Configuration
 
 Environment variables override the defaults in `application.properties`:
 `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET` (32+ characters) are required: the app names any that is missing and stops. The `dev`
 profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data).
+
+## Front-end design
+
+**This project's front end is hand-built.** Do not run `../tools/apply_look.py` or `apply_theme.py` on it: they would overwrite the design
+with the generator's template look. Colours are semantic tokens in `src/index.css`; fonts are bundled; controls are at least 44 px;
+dialogs keep focus inside, and forms do not close on a stray click. Book covers are drawn by the front end, so no cover images are stored.
 
 ## Images
 
@@ -133,8 +159,12 @@ and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `
 
 ## Known limitations
 
-- A reservation does not expire on its own; the librarian or the member cancels it.
-- No renewals and no waiting queue for books that are all out.
-- Searching and filtering is done in memory (Java Streams), which is fine for a college library but would need paging for a large catalogue.
+- A reservation does not expire on its own; the desk or the member cancels it. The desk list shows how long each has waited.
+- The desk is warned, not stopped, when it issues a book to a member who has a book overdue.
+- Fines are recorded at return and grow without a ceiling; payment, waiving and a cap are not modelled.
+- No renewals, no waiting queue for books that are all out, no lost or damaged state, and a book cannot be withdrawn from the catalogue.
+- One loan period and one limit for every member; no notifications.
+- Anyone can register as a member.
+- Tables are managed by Hibernate (`ddl-auto=update`); there are no migrations, and the new cancellation columns and indexes have only been exercised on H2.
 - Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.

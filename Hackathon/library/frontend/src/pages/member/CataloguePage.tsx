@@ -1,11 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { errorMessage } from '../../api/client'
-import { bookApi, loanApi } from '../../api/endpoints'
+import { bookApi, loanApi, PAGE_SIZE } from '../../api/endpoints'
 import type { Book } from '../../api/types'
-import { Banner, BookCover } from '../../components/BookCover'
+import { BookCover } from '../../components/BookCover'
 import { useToast } from '../../components/Toast'
-import { Button, EmptyState, ErrorState, LoadingState, StatusBadge } from '../../components/ui'
+import { Button, EmptyState, ErrorState, Field, LoadingState, PageHeader, SelectField, StatusBadge, Switch } from '../../components/ui'
+import { copiesText } from '../../format'
 import { useDebounced } from '../../hooks'
 
 export function CataloguePage() {
@@ -14,14 +15,17 @@ export function CataloguePage() {
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('')
   const [availableOnly, setAvailableOnly] = useState(false)
-  const debouncedSearch = useDebounced(search)
+  const q = useDebounced(search)
 
-  const books = useQuery({
-    queryKey: ['books', debouncedSearch, category, availableOnly],
-    queryFn: () => bookApi.search(debouncedSearch || undefined, category || undefined, availableOnly),
+  const books = useInfiniteQuery({
+    queryKey: ['books', q, category, availableOnly],
+    queryFn: ({ pageParam }) => bookApi.search(q || undefined, category || undefined, availableOnly, pageParam, PAGE_SIZE),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => (last.length === PAGE_SIZE ? pages.length : undefined),
     placeholderData: (previous) => previous,
   })
   const categories = useQuery({ queryKey: ['categories'], queryFn: bookApi.categories })
+  const items = books.data?.pages.flat() ?? []
 
   const reserve = useMutation({
     mutationFn: (book: Book) => loanApi.reserve(book.id),
@@ -29,83 +33,73 @@ export function CataloguePage() {
     onError: (err) => toast.error(errorMessage(err)),
     onSettled: () => queryClient.invalidateQueries(), // copies may have changed under us
   })
-  const busyId = reserve.isPending ? reserve.variables?.id : undefined
   const filtered = search !== '' || category !== '' || availableOnly
 
   return (
     <>
-      <Banner src="/banner/shelves.jpg" title="Catalogue" text="Search the shelves, then reserve a copy. Collect it from the desk." />
-
-      <div className="mb-4 flex flex-wrap gap-3">
+      <PageHeader title="Catalogue" subtitle="Search the shelves, then reserve a copy. Collect it from the desk." />
+      <div className="mb-5 flex flex-wrap items-end gap-4">
         <div className="min-w-56 flex-1">
-          <label htmlFor="search" className="sr-only">
-            Search books
-          </label>
-          <input
-            id="search"
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Title, author or ISBN"
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-          />
+          <Field label="Search" type="search" placeholder="Title, author or ISBN" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input type="checkbox" checked={availableOnly} onChange={(e) => setAvailableOnly(e.target.checked)} />
-          Only books I can reserve now
-        </label>
-      </div>
-      <div role="tablist" aria-label="Filter by category" className="mb-6 flex gap-1 overflow-x-auto">
-        {['', ...(categories.data ?? [])].map((c) => (
-          <button
-            key={c || 'all'}
-            role="tab"
-            aria-selected={category === c}
-            onClick={() => setCategory(c)}
-            className={`whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium ${category === c ? 'bg-brand-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
-          >
-            {c === '' ? 'All categories' : c}
-          </button>
-        ))}
+        <div className="w-56 max-w-full">
+          <SelectField label="Category" value={category} onChange={(e) => setCategory(e.target.value)}>
+            <option value="">All categories</option>
+            {(categories.data ?? []).map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </SelectField>
+        </div>
+        <div className="flex items-center gap-1 pb-0.5">
+          <Switch checked={availableOnly} onChange={setAvailableOnly} label="Only books I can reserve now" />
+          <span aria-hidden="true">Only books I can reserve now</span>
+        </div>
       </div>
 
       {books.isPending ? (
         <LoadingState />
       ) : books.isError ? (
         <ErrorState message={errorMessage(books.error)} onRetry={() => books.refetch()} />
-      ) : books.data.length === 0 ? (
+      ) : items.length === 0 ? (
         <EmptyState title={filtered ? 'No books match your search' : 'The catalogue is empty'} hint={filtered ? 'Try fewer words, or another category.' : undefined} />
       ) : (
-        <ul className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-          {books.data.map((b) => (
-            <li key={b.id} className="flex overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-              <BookCover title={b.title} author={b.author} category={b.category} className="w-28 shrink-0" />
-              <div className="flex min-w-0 flex-1 flex-col p-4">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+        <ul className="card divide-y divide-line">
+          {items.map((b) => (
+            <li key={b.id} className="flex flex-wrap items-center gap-4 p-4">
+              <BookCover title={b.title} author={b.author} category={b.category} className="h-28 w-20 shrink-0" />
+              <div className="min-w-0 flex-1 basis-52 space-y-0.5">
+                <h2 className="font-display text-xl font-medium leading-snug">{b.title}</h2>
+                <p>{b.author}</p>
+                <p className="text-muted">
                   {b.category}
-                  {b.publishedYear && ` · ${b.publishedYear}`}
+                  {b.publishedYear && `, ${b.publishedYear}`}
                 </p>
-                <h2 className="mt-0.5 font-semibold leading-snug text-slate-900">{b.title}</h2>
-                <p className="text-sm text-slate-600">{b.author}</p>
-                {b.description && <p className="mt-2 line-clamp-2 text-xs text-slate-500">{b.description}</p>}
-                <div className="mt-auto flex items-center justify-between gap-2 pt-3">
-                  {b.myLoanStatus ? (
-                    <StatusBadge status={b.myLoanStatus} />
-                  ) : (
-                    <span className={`text-xs font-medium ${b.availableCopies > 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                      {b.availableCopies > 0 ? `${b.availableCopies} of ${b.totalCopies} available` : 'All copies out'}
-                    </span>
-                  )}
-                  {!b.myLoanStatus && (
-                    <Button small disabled={b.availableCopies === 0 || reserve.isPending} loading={busyId === b.id} onClick={() => reserve.mutate(b)}>
-                      Reserve
-                    </Button>
-                  )}
-                </div>
+                {b.description && <p className="line-clamp-2 text-muted">{b.description}</p>}
+              </div>
+              <div className="flex min-w-40 flex-col items-start gap-2 sm:items-end">
+                {b.myLoanStatus ? (
+                  <StatusBadge status={b.myLoanStatus} label={b.myLoanStatus === 'RESERVED' ? 'You reserved it' : 'You have it'} />
+                ) : (
+                  <p className={`font-medium ${b.availableCopies > 0 ? 'text-ready' : 'text-bad'}`}>{b.availableCopies > 0 ? `${copiesText(b.availableCopies, b.totalCopies)}` : 'All copies out'}</p>
+                )}
+                {!b.myLoanStatus && (
+                  <Button compact disabled={b.availableCopies === 0 || reserve.isPending} loading={reserve.isPending && reserve.variables?.id === b.id} onClick={() => reserve.mutate(b)} aria-label={`Reserve ${b.title}`}>
+                    Reserve
+                  </Button>
+                )}
               </div>
             </li>
           ))}
         </ul>
+      )}
+      {books.hasNextPage && (
+        <div className="mt-6 flex justify-center">
+          <Button variant="secondary" loading={books.isFetchingNextPage} onClick={() => books.fetchNextPage()}>
+            Show more
+          </Button>
+        </div>
       )}
     </>
   )

@@ -64,7 +64,9 @@
                   "const digits = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 10)).join(\"\");",
                   "pm.collectionVariables.set(\"runId\", id);",
                   "pm.collectionVariables.set(\"newUser\", \"postman.\" + id);",
-                  "pm.collectionVariables.set(\"isbn\", \"979\" + digits(10));",
+                  "const body = \"979\" + digits(9);",
+                  "const sum = body.split(\"\").reduce((s, c, i) => s + Number(c) * (i % 2 === 0 ? 1 : 3), 0);",
+                  "pm.collectionVariables.set(\"isbn\", body + String((10 - (sum % 10)) % 10));",
                   "pm.collectionVariables.set(\"title\", \"Postman Handbook \" + id);"
                 ]
               }

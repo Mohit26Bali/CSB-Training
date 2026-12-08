@@ -2,21 +2,23 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import { librarianApi } from '../../api/endpoints'
-import { ErrorState, formatDay, formatMoney, LoadingState, PageHeader } from '../../components/ui'
+import { ErrorState, LoadingState, PageHeader } from '../../components/ui'
+import { formatDay, formatMoney, plural, waitingText } from '../../format'
 
-function Stat({ label, value, tone, to }: { label: string; value: string | number; tone?: string; to?: string }) {
-  const body = (
-    <div className="h-full rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
-      <p className={`mt-1 text-3xl font-semibold tabular-nums ${tone ?? 'text-slate-900'}`}>{value}</p>
+function Stat({ label, value, hint, to }: { label: string; value: string | number; hint?: string; to?: string }) {
+  return (
+    <div className="card p-4">
+      <dt className="text-muted">{label}</dt>
+      <dd className="mt-1 font-display text-3xl font-medium">{value}</dd>
+      {hint && <dd className="text-sm text-muted">{hint}</dd>}
+      {to && (
+        <dd className="mt-1">
+          <Link to={to} className="btn btn-secondary btn-compact" aria-label={`Open the list: ${label}`}>
+            Open the list
+          </Link>
+        </dd>
+      )}
     </div>
-  )
-  return to ? (
-    <Link to={to} className="block rounded-xl hover:ring-2 hover:ring-brand-100">
-      {body}
-    </Link>
-  ) : (
-    body
   )
 }
 
@@ -28,51 +30,91 @@ export function DeskPage() {
 
   return (
     <>
-      <PageHeader title="Desk" subtitle="What needs your attention today." />
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Stat label="To hand over" value={d.reserved} tone="text-amber-600" to="/desk/loans" />
-        <Stat label="On loan" value={d.issued} to="/desk/loans" />
-        <Stat label="Overdue" value={d.overdue} tone="text-rose-600" to="/desk/loans" />
-        <Stat label="Fines collected" value={formatMoney(d.finesCollected)} tone="text-emerald-600" />
-      </div>
+      <PageHeader
+        title="Desk"
+        subtitle="What needs your attention today."
+        actions={
+          <Link to="/desk/loans" className="btn btn-primary">
+            Open reservations and loans
+          </Link>
+        }
+      />
+      <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <Stat label="To hand over" value={d.reserved} hint="reservations waiting" to="/desk/loans" />
+        <Stat label="On loan" value={d.issued} />
+        <Stat label="Overdue" value={d.overdue} hint="books past their due date" />
+        <Stat label="Fines charged" value={formatMoney(d.finesCharged)} hint="recorded at return; payment is not tracked" />
+      </dl>
 
-      <div className="mt-10 grid gap-8 lg:grid-cols-2">
-        <section>
-          <h2 className="mb-3 text-lg font-semibold text-slate-900">Overdue books</h2>
-          {d.overdueLoans.length === 0 ? (
-            <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500 shadow-sm">Nothing is overdue. 🎉</p>
+      <div className="mt-8 grid gap-8 lg:grid-cols-2">
+        <section aria-labelledby="waiting">
+          <h2 id="waiting" className="mb-2 font-display text-2xl font-medium">
+            Waiting longest
+          </h2>
+          {d.oldestWaiting.length === 0 ? (
+            <p className="card p-4 text-muted">No reservations are waiting.</p>
           ) : (
-            <ul className="space-y-2">
-              {d.overdueLoans.map((l) => (
-                <li key={l.id} className="rounded-xl border border-rose-200 bg-white p-3 shadow-sm">
-                  <p className="font-medium text-slate-900">{l.bookTitle}</p>
-                  <p className="text-sm text-slate-600">
-                    {l.memberName} · due {formatDay(l.dueDate!)} · {l.daysOverdue} day{l.daysOverdue === 1 ? '' : 's'} late · {formatMoney(l.fine)}
+            <ul className="card divide-y divide-line">
+              {d.oldestWaiting.map((l) => (
+                <li key={l.id} className="p-3">
+                  <p className="font-semibold">{l.bookTitle}</p>
+                  <p className="text-muted">
+                    {l.memberName}, waiting {waitingText(l.daysWaiting)}
                   </p>
+                  {l.memberHasOverdue && <p className="font-semibold text-bad">This member has a book overdue.</p>}
                 </li>
               ))}
             </ul>
           )}
         </section>
-        <section>
-          <h2 className="mb-3 text-lg font-semibold text-slate-900">Stock by category</h2>
-          <ul className="space-y-2">
-            {d.byCategory.map((c) => (
-              <li key={c.category} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-                <div className="flex justify-between text-sm">
-                  <span className="font-medium text-slate-900">{c.category}</span>
-                  <span className="tabular-nums text-slate-600">
-                    {c.available}/{c.copies} copies in · {c.titles} titles
-                  </span>
-                </div>
-                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
-                  <div className="h-full rounded-full bg-brand-600" style={{ width: `${c.copies === 0 ? 0 : (100 * c.available) / c.copies}%` }} />
-                </div>
-              </li>
-            ))}
-          </ul>
+        <section aria-labelledby="overdue">
+          <h2 id="overdue" className="mb-2 font-display text-2xl font-medium">
+            Overdue books
+          </h2>
+          {d.overdueLoans.length === 0 ? (
+            <p className="card p-4 text-muted">Nothing is overdue.</p>
+          ) : (
+            <ul className="card divide-y divide-line">
+              {d.overdueLoans.slice(0, 8).map((l) => (
+                <li key={l.id} className="p-3">
+                  <p className="font-semibold">{l.bookTitle}</p>
+                  <p className="text-bad">
+                    {l.memberName}: due {formatDay(l.dueDate!)}, {plural(l.daysOverdue, 'day')} late, {formatMoney(l.fine)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+          {d.overdueLoans.length > 8 && (
+            <p className="mt-2">
+              <Link to="/desk/loans" className="link">
+                All {d.overdueLoans.length} overdue books
+              </Link>
+            </p>
+          )}
         </section>
       </div>
+
+      <section aria-labelledby="stock" className="mt-8">
+        <h2 id="stock" className="mb-2 font-display text-2xl font-medium">
+          Stock by category
+        </h2>
+        <ul className="card divide-y divide-line">
+          {d.byCategory.map((c) => (
+            <li key={c.category} className="p-3">
+              <div className="flex justify-between gap-3">
+                <span className="font-semibold">{c.category}</span>
+                <span className="text-muted">
+                  {c.available} of {c.copies} copies in, {plural(c.titles, 'title')}
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 bg-sunken" aria-hidden="true">
+                <div className="h-1.5 bg-accent" style={{ width: `${c.copies === 0 ? 0 : (100 * c.available) / c.copies}%` }} />
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
     </>
   )
 }

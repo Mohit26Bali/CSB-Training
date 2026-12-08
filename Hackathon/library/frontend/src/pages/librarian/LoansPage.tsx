@@ -1,28 +1,39 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { errorMessage } from '../../api/client'
-import { librarianApi } from '../../api/endpoints'
-import type { Loan, LoanStatus } from '../../api/types'
+import { librarianApi, PAGE_SIZE, type DeskView } from '../../api/endpoints'
+import type { Loan } from '../../api/types'
 import { useToast } from '../../components/Toast'
-import { Button, ConfirmDialog, EmptyState, ErrorState, formatDate, formatDay, formatMoney, LoadingState, PageHeader, StatusBadge, statusLabel } from '../../components/ui'
+import { Button, EmptyState, ErrorState, Field, LoadingState, Modal, PageHeader, Segmented, StatusBadge, TextAreaField } from '../../components/ui'
+import { formatDate, formatDay, formatMoney, plural, waitingText } from '../../format'
 import { useDebounced } from '../../hooks'
 
-type Tab = 'ALL' | LoanStatus
-const tabs: Tab[] = ['RESERVED', 'ISSUED', 'RETURNED', 'CANCELLED', 'ALL']
+const views: { value: DeskView; label: string }[] = [
+  { value: 'handover', label: 'To hand over' },
+  { value: 'overdue', label: 'Overdue' },
+  { value: 'onloan', label: 'On loan' },
+  { value: 'returned', label: 'Returned' },
+  { value: 'cancelled', label: 'Cancelled' },
+  { value: 'all', label: 'All' },
+]
 
 export function LoansPage() {
   const toast = useToast()
   const queryClient = useQueryClient()
-  const [tab, setTab] = useState<Tab>('RESERVED')
+  const [view, setView] = useState<DeskView>('handover')
   const [search, setSearch] = useState('')
+  const q = useDebounced(search)
   const [returning, setReturning] = useState<Loan | null>(null)
-  const debouncedSearch = useDebounced(search)
+  const [releasing, setReleasing] = useState<Loan | null>(null)
 
-  const list = useQuery({
-    queryKey: ['librarian', 'loans', tab, debouncedSearch],
-    queryFn: () => librarianApi.loans(tab === 'ALL' ? undefined : tab, debouncedSearch || undefined),
+  const list = useInfiniteQuery({
+    queryKey: ['librarian', 'loans', view, q],
+    queryFn: ({ pageParam }) => librarianApi.loans({ view, search: q, page: pageParam, size: PAGE_SIZE }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => (last.length === PAGE_SIZE ? pages.length : undefined),
     placeholderData: (previous) => previous,
   })
+  const items = list.data?.pages.flat() ?? []
 
   const issue = useMutation({
     mutationFn: (l: Loan) => librarianApi.issue(l.id),
@@ -32,44 +43,21 @@ export function LoansPage() {
   })
   const giveBack = useMutation({
     mutationFn: (l: Loan) => librarianApi.giveBack(l.id),
-    onSuccess: (l) => toast.success(l.fine > 0 ? `Returned. Collect a fine of ${formatMoney(l.fine)}` : `“${l.bookTitle}” is back on the shelf`),
+    onSuccess: (l) => toast.success(l.fine > 0 ? `Returned. A fine of ${formatMoney(l.fine)} is recorded` : `“${l.bookTitle}” is back on the shelf`),
     onError: (err) => toast.error(errorMessage(err)),
     onSettled: () => {
       setReturning(null)
       queryClient.invalidateQueries()
     },
   })
-  const busyId = issue.isPending ? issue.variables?.id : undefined
 
   return (
     <>
-      <PageHeader title="Reservations and loans" subtitle="Hand over reserved books, take returns and collect fines." />
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div role="tablist" aria-label="Filter by status" className="flex gap-1 overflow-x-auto">
-          {tabs.map((t) => (
-            <button
-              key={t}
-              role="tab"
-              aria-selected={tab === t}
-              onClick={() => setTab(t)}
-              className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${tab === t ? 'bg-brand-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
-            >
-              {t === 'ALL' ? 'All' : statusLabel(t)}
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto">
-          <label htmlFor="search" className="sr-only">
-            Search by member or book
-          </label>
-          <input
-            id="search"
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search member or book"
-            className="w-60 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-          />
+      <PageHeader title="Reservations and loans" subtitle="Hand over reserved books, release stale reservations and take returns." />
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
+        <Segmented label="Which loans" value={view} options={views} onChange={setView} className="flex-wrap" />
+        <div className="w-64 max-w-full">
+          <Field label="Search" type="search" placeholder="Member or book" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
       </div>
 
@@ -77,62 +65,123 @@ export function LoansPage() {
         <LoadingState />
       ) : list.isError ? (
         <ErrorState message={errorMessage(list.error)} onRetry={() => list.refetch()} />
-      ) : list.data.length === 0 ? (
-        <EmptyState title={search ? 'Nothing matches your search' : tab === 'RESERVED' ? 'No reservations waiting' : 'Nothing to show'} />
+      ) : items.length === 0 ? (
+        <EmptyState title={search ? 'Nothing matches your search' : view === 'handover' ? 'No reservations waiting' : view === 'overdue' ? 'Nothing is overdue' : 'Nothing to show'} />
       ) : (
-        <ul className="space-y-3">
-          {list.data.map((l) => (
-            <li key={l.id} className={`rounded-xl border bg-white p-4 shadow-sm ${l.overdue ? 'border-rose-300' : 'border-slate-200'}`}>
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="font-semibold text-slate-900">{l.bookTitle}</h2>
-                    <StatusBadge status={l.overdue ? 'OVERDUE' : l.status} />
-                  </div>
-                  <p className="text-sm text-slate-600">
-                    {l.memberName} <span className="text-slate-400">({l.memberUsername})</span>
+        <ul className="card divide-y divide-line">
+          {items.map((l) => (
+            <li key={l.id} className="flex flex-wrap items-start gap-3 p-4">
+              <div className="min-w-0 flex-1 basis-64 space-y-0.5">
+                <h2 className="flex flex-wrap items-center gap-3 text-lg font-semibold">
+                  {l.bookTitle} <StatusBadge status={l.overdue ? 'OVERDUE' : l.status} />
+                </h2>
+                <p>
+                  {l.memberName} <span className="text-muted">({l.memberUsername})</span>
+                </p>
+                <p className="text-muted">
+                  Reserved {formatDate(l.reservedAt)}
+                  {l.issuedAt && `, issued ${formatDate(l.issuedAt)} by ${l.issuedBy}`}
+                  {l.dueDate && l.status === 'ISSUED' && `, due ${formatDay(l.dueDate)}`}
+                  {l.returnedAt && `, returned ${formatDate(l.returnedAt)}`}
+                  {l.status === 'RETURNED' && l.fine > 0 && `, fine ${formatMoney(l.fine)}`}
+                </p>
+                {l.status === 'RESERVED' && <p className={l.daysWaiting >= 3 ? 'font-semibold' : ''}>Waiting {waitingText(l.daysWaiting)}</p>}
+                {l.memberHasOverdue && <p className="font-semibold text-bad">This member has a book overdue.</p>}
+                {l.overdue && (
+                  <p className="font-semibold text-bad">
+                    {plural(l.daysOverdue, 'day')} late, fine {formatMoney(l.fine)}
                   </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Reserved {formatDate(l.reservedAt)}
-                    {l.issuedAt && ` · issued ${formatDate(l.issuedAt)} by ${l.issuedBy}`}
-                    {l.dueDate && l.status === 'ISSUED' && ` · due ${formatDay(l.dueDate)}`}
-                    {l.returnedAt && ` · returned ${formatDate(l.returnedAt)}`}
-                    {l.status === 'RETURNED' && l.fine > 0 && ` · fine ${formatMoney(l.fine)}`}
+                )}
+                {l.status === 'CANCELLED' && (
+                  <p className="text-muted">
+                    Cancelled by {l.cancelledBy === l.memberUsername ? 'the member' : l.cancelledBy}
+                    {l.cancelReason && `: ${l.cancelReason}`}
                   </p>
-                  {l.overdue && (
-                    <p className="mt-1 text-sm font-medium text-rose-700">
-                      {l.daysOverdue} day{l.daysOverdue === 1 ? '' : 's'} late · fine {formatMoney(l.fine)}
-                    </p>
-                  )}
-                </div>
-                <div className="flex gap-2">
-                  {l.status === 'RESERVED' && (
-                    <Button small loading={busyId === l.id} disabled={issue.isPending} onClick={() => issue.mutate(l)}>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 self-center">
+                {l.status === 'RESERVED' && (
+                  <>
+                    <Button compact loading={issue.isPending && issue.variables?.id === l.id} disabled={issue.isPending} onClick={() => issue.mutate(l)} aria-label={`Issue ${l.bookTitle} to ${l.memberName}`}>
                       Issue
                     </Button>
-                  )}
-                  {l.status === 'ISSUED' && (
-                    <Button small variant={l.overdue ? 'danger' : 'primary'} onClick={() => setReturning(l)}>
-                      Take return
+                    <Button compact variant="secondary" onClick={() => setReleasing(l)} aria-label={`Cancel the reservation of ${l.bookTitle} for ${l.memberName}`}>
+                      Cancel
                     </Button>
-                  )}
-                </div>
+                  </>
+                )}
+                {l.status === 'ISSUED' && (
+                  <Button compact variant={l.overdue ? 'danger' : 'primary'} onClick={() => setReturning(l)} aria-label={`Take return of ${l.bookTitle} from ${l.memberName}`}>
+                    Take return
+                  </Button>
+                )}
               </div>
             </li>
           ))}
         </ul>
       )}
+      {list.hasNextPage && (
+        <div className="mt-6 flex justify-center">
+          <Button variant="secondary" loading={list.isFetchingNextPage} onClick={() => list.fetchNextPage()}>
+            Show more
+          </Button>
+        </div>
+      )}
 
       {returning && (
-        <ConfirmDialog
-          title="Take this book back?"
-          message={`“${returning.bookTitle}” from ${returning.memberName}.${returning.fine > 0 ? ` It is ${returning.daysOverdue} days late: collect a fine of ${formatMoney(returning.fine)}.` : ''}`}
-          confirmLabel="Take return"
-          loading={giveBack.isPending}
-          onConfirm={() => giveBack.mutate(returning)}
-          onCancel={() => setReturning(null)}
-        />
+        <Modal title="Take this book back?" onClose={() => setReturning(null)} dismissOnBackdrop>
+          <p className="text-muted">
+            “{returning.bookTitle}” from {returning.memberName}.
+            {returning.fine > 0 && ` It is ${plural(returning.daysOverdue, 'day')} late: a fine of ${formatMoney(returning.fine)} will be recorded.`}
+          </p>
+          <div className="mt-5 flex flex-wrap justify-end gap-3">
+            <Button variant="secondary" onClick={() => setReturning(null)} disabled={giveBack.isPending}>
+              Not yet
+            </Button>
+            <Button loading={giveBack.isPending} onClick={() => giveBack.mutate(returning)}>
+              Take return
+            </Button>
+          </div>
+        </Modal>
       )}
+      {releasing && <ReleaseModal loan={releasing} onClose={() => setReleasing(null)} />}
     </>
+  )
+}
+
+function ReleaseModal({ loan, onClose }: { loan: Loan; onClose: () => void }) {
+  const toast = useToast()
+  const queryClient = useQueryClient()
+  const [reason, setReason] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const release = useMutation({
+    mutationFn: () => librarianApi.cancel(loan.id, reason),
+    onSuccess: (l) => {
+      toast.success(`Reservation for “${l.bookTitle}” cancelled and the copy is free`)
+      queryClient.invalidateQueries()
+      onClose()
+    },
+    onError: (err) => {
+      setError(errorMessage(err))
+      queryClient.invalidateQueries()
+    },
+  })
+  return (
+    <Modal title="Cancel this reservation?" onClose={onClose}>
+      <div className="space-y-4">
+        <p className="text-muted">
+          “{loan.bookTitle}” for {loan.memberName}, waiting {waitingText(loan.daysWaiting)}. The member sees your reason.
+        </p>
+        <TextAreaField label="Reason (optional)" rows={2} maxLength={300} placeholder="For example: not collected within a week" value={reason} onChange={(e) => setReason(e.target.value)} error={error ?? undefined} />
+        <div className="flex flex-wrap justify-end gap-3">
+          <Button variant="secondary" onClick={onClose} disabled={release.isPending}>
+            Keep it
+          </Button>
+          <Button variant="danger" loading={release.isPending} onClick={() => release.mutate()}>
+            Cancel reservation
+          </Button>
+        </div>
+      </div>
+    </Modal>
   )
 }
