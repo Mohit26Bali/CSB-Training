@@ -1,52 +1,52 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
-import { adminApi } from '../../api/endpoints'
+import { adminApi, PAGE_SIZE } from '../../api/endpoints'
 import type { Booking, BookingStatus } from '../../api/types'
 import { useToast } from '../../components/Toast'
-import { Button, EmptyState, ErrorState, formatDate, formatDay, formatMoney, LoadingState, Modal, PageHeader, StatusBadge, statusLabel, TextAreaField } from '../../components/ui'
+import { Button, EmptyState, ErrorState, Field, LoadingState, Modal, PageHeader, Segmented, StatusBadge, TextAreaField } from '../../components/ui'
+import { formatDate, formatMoney, plural, rivalList, statusLabel, stayText } from '../../format'
 import { useDebounced } from '../../hooks'
 
-type Tab = 'ALL' | BookingStatus
-const tabs: Tab[] = ['PENDING', 'CONFIRMED', 'CANCELLED', 'ALL']
+type Filter = BookingStatus | ''
+
+const filters: { value: Filter; label: string }[] = [
+  { value: 'PENDING', label: 'Waiting' },
+  { value: 'CONFIRMED', label: 'Confirmed' },
+  { value: 'CANCELLED', label: 'Cancelled' },
+  { value: '', label: 'All' },
+]
 
 export function BookingsAdminPage() {
   const toast = useToast()
   const queryClient = useQueryClient()
-  const [tab, setTab] = useState<Tab>('PENDING')
+  const [status, setStatus] = useState<Filter>('PENDING')
   const [search, setSearch] = useState('')
+  const q = useDebounced(search)
   const [cancelling, setCancelling] = useState<Booking | null>(null)
-  const debouncedSearch = useDebounced(search)
-  const list = useQuery({
-    queryKey: ['admin', 'bookings', tab, debouncedSearch],
-    queryFn: () => adminApi.bookings(tab === 'ALL' ? undefined : tab, undefined, debouncedSearch),
+  const list = useInfiniteQuery({
+    queryKey: ['admin', 'bookings', status, q],
+    queryFn: ({ pageParam }) => adminApi.bookings(status || undefined, q, pageParam, PAGE_SIZE),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => (last.length === PAGE_SIZE ? pages.length : undefined),
     placeholderData: (previous) => previous,
   })
+  const items = list.data?.pages.flat() ?? []
 
   const confirm = useMutation({
     mutationFn: (b: Booking) => adminApi.confirm(b.id),
-    onSuccess: (b) => toast.success(b.autoCancelled > 0 ? `${b.number} confirmed. ${b.autoCancelled} other request${b.autoCancelled === 1 ? '' : 's'} for those dates released` : `${b.number} confirmed`),
+    onSuccess: (b) => toast.success(b.autoCancelled > 0 ? `${b.number} confirmed. ${plural(b.autoCancelled, 'other request')} for those nights released` : `${b.number} confirmed`),
     onError: (err) => toast.error(errorMessage(err)),
     onSettled: () => queryClient.invalidateQueries(),
   })
-  const busyId = confirm.isPending ? confirm.variables?.id : undefined
 
   return (
     <>
-      <PageHeader title="Bookings" subtitle="Pending requests come first, soonest check-in on top." />
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div role="tablist" aria-label="Filter by status" className="flex gap-1 overflow-x-auto">
-          {tabs.map((t) => (
-            <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${tab === t ? 'bg-brand-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
-              {t === 'ALL' ? 'All' : statusLabel(t)}
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto">
-          <label htmlFor="search" className="sr-only">
-            Search bookings
-          </label>
-          <input id="search" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Guest, room or HB-4012" className="w-60 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
+      <PageHeader title="Bookings" subtitle="Waiting requests come first, soonest check-in on top." />
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
+        <Segmented label="Filter by status" value={status} options={filters} onChange={setStatus} className="flex-wrap" />
+        <div className="w-64 max-w-full">
+          <Field label="Search" type="search" placeholder="Guest, room or HB-4012" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
       </div>
 
@@ -54,53 +54,65 @@ export function BookingsAdminPage() {
         <LoadingState />
       ) : list.isError ? (
         <ErrorState message={errorMessage(list.error)} onRetry={() => list.refetch()} />
-      ) : list.data.length === 0 ? (
-        <EmptyState title={tab === 'PENDING' ? 'No requests waiting' : 'Nothing to show'} />
+      ) : items.length === 0 ? (
+        <EmptyState title={status === 'PENDING' && !search ? 'No requests waiting' : 'Nothing to show'} />
       ) : (
-        <ul className="space-y-3">
-          {list.data.map((b) => (
-            <li key={b.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-500">{b.number}</span>
-                    <StatusBadge status={b.status} />
-                    {b.phase === 'IN_STAY' && <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-xs font-semibold text-brand-800">In the hotel</span>}
-                  </div>
-                  <h2 className="mt-1 font-semibold text-slate-900">
-                    {b.customerName} · {statusLabel(b.roomType)} room {b.roomNumber}
-                  </h2>
-                  <p className="text-sm text-slate-700">
-                    {formatDay(b.checkIn)} to {formatDay(b.checkOut)} · {b.nights} night{b.nights === 1 ? '' : 's'} · {b.guests} guest{b.guests === 1 ? '' : 's'} · {formatMoney(b.totalPrice)}
+        <ul className="card divide-y divide-line">
+          {items.map((b) => (
+            <li key={b.id} className="flex flex-wrap items-start gap-3 p-4">
+              <div className="min-w-0 flex-1 basis-64 space-y-1">
+                <h2 className="flex flex-wrap items-center gap-3 text-lg font-semibold">
+                  {b.customerName} <StatusBadge status={b.status} />
+                  {b.phase === 'IN_STAY' && <StatusBadge status="IN_STAY" label="In the hotel" />}
+                </h2>
+                <p className="font-medium">
+                  {statusLabel(b.roomType)} room {b.roomNumber}, {stayText(b.checkIn, b.checkOut)}
+                </p>
+                <p className="text-muted">
+                  {plural(b.nights, 'night')}, {plural(b.guests, 'guest')}, {formatMoney(b.totalPrice)}. {b.number}, requested {formatDate(b.createdAt)}
+                  {b.confirmedBy && `, confirmed by ${b.confirmedBy}`}
+                </p>
+                {b.specialRequests && <p className="text-muted">“{b.specialRequests}”</p>}
+                {b.status === 'PENDING' && b.conflictsWith && (
+                  <p className="border-l-2 border-bad bg-bad-soft p-2 font-semibold text-bad">
+                    This room is already confirmed for {b.conflictsWith.guestName} ({stayText(b.conflictsWith.checkIn, b.conflictsWith.checkOut)}). This request cannot be confirmed.
                   </p>
-                  <p className="text-xs text-slate-500">
-                    Requested {formatDate(b.createdAt)}
-                    {b.confirmedBy && ` · confirmed by ${b.confirmedBy}`}
+                )}
+                {b.status === 'PENDING' && b.rivals.length > 0 && (
+                  <p className="border-l-2 border-accent bg-accent-soft p-2">
+                    <span className="font-semibold">{plural(b.rivals.length, 'other request')} for this room on these nights:</span> {rivalList(b.rivals)}. Confirming this one releases{' '}
+                    {b.rivals.length === 1 ? 'it' : 'them'}.
                   </p>
-                  {b.specialRequests && <p className="mt-1 text-sm text-slate-600">“{b.specialRequests}”</p>}
-                  {b.status === 'CANCELLED' && (
-                    <p className="mt-1 text-sm text-rose-700">
-                      Cancelled by {b.cancelledBy}
-                      {b.cancelReason && `: ${b.cancelReason}`}
-                    </p>
-                  )}
-                </div>
-                <div className="flex gap-2">
-                  {b.status === 'PENDING' && (
-                    <Button small loading={busyId === b.id} disabled={confirm.isPending} onClick={() => confirm.mutate(b)}>
-                      Confirm
-                    </Button>
-                  )}
-                  {b.status !== 'CANCELLED' && b.phase !== 'PAST' && (
-                    <Button variant="secondary" small onClick={() => setCancelling(b)}>
-                      Cancel
-                    </Button>
-                  )}
-                </div>
+                )}
+                {b.status === 'CANCELLED' && (
+                  <p className="font-medium text-bad">
+                    Cancelled by {b.cancelledBy === b.customerUsername ? 'the guest' : b.cancelledBy === 'system' ? 'the system' : b.cancelledBy}
+                    {b.cancelReason && `: ${b.cancelReason}`}
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 self-center">
+                {b.status === 'PENDING' && (
+                  <Button compact loading={confirm.isPending && confirm.variables?.id === b.id} disabled={confirm.isPending || b.conflictsWith !== null} onClick={() => confirm.mutate(b)} aria-label={`Confirm ${b.number}`}>
+                    Confirm
+                  </Button>
+                )}
+                {b.status !== 'CANCELLED' && b.phase !== 'PAST' && (
+                  <Button compact variant="secondary" onClick={() => setCancelling(b)} aria-label={`Cancel ${b.number}`}>
+                    Cancel
+                  </Button>
+                )}
               </div>
             </li>
           ))}
         </ul>
+      )}
+      {list.hasNextPage && (
+        <div className="mt-6 flex justify-center">
+          <Button variant="secondary" loading={list.isFetchingNextPage} onClick={() => list.fetchNextPage()}>
+            Show more
+          </Button>
+        </div>
       )}
       {cancelling && <CancelModal booking={cancelling} onClose={() => setCancelling(null)} />}
     </>
@@ -126,28 +138,22 @@ function CancelModal({ booking, onClose }: { booking: Booking; onClose: () => vo
     },
   })
 
-  function submit(e: FormEvent) {
-    e.preventDefault()
-    setError(null)
-    cancel.mutate()
-  }
-
   return (
-    <Modal title={`Cancel ${booking.number}`} onClose={onClose}>
-      <form onSubmit={submit} noValidate className="space-y-4">
-        <p className="text-sm text-slate-600">
-          {booking.customerName}, room {booking.roomNumber}, {formatDay(booking.checkIn)} to {formatDay(booking.checkOut)}.
+    <Modal title={`Cancel ${booking.number}?`} onClose={onClose}>
+      <div className="space-y-4">
+        <p className="text-muted">
+          {booking.customerName}, room {booking.roomNumber}, {stayText(booking.checkIn, booking.checkOut)}. The guest will see your reason.
         </p>
-        <TextAreaField label="Reason (the guest sees this)" rows={3} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} error={error ?? undefined} />
-        <div className="flex justify-end gap-2">
+        <TextAreaField label="Reason" rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} error={error ?? undefined} />
+        <div className="flex flex-wrap justify-end gap-3">
           <Button variant="secondary" onClick={onClose} disabled={cancel.isPending}>
             Keep booking
           </Button>
-          <Button type="submit" variant="danger" loading={cancel.isPending}>
+          <Button variant="danger" loading={cancel.isPending} onClick={() => cancel.mutate()}>
             Cancel booking
           </Button>
         </div>
-      </form>
+      </div>
     </Modal>
   )
 }

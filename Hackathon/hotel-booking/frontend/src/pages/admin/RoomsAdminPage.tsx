@@ -5,7 +5,8 @@ import { adminApi, guestApi } from '../../api/endpoints'
 import type { Room, RoomInput } from '../../api/types'
 import { RoomPhoto } from '../../components/RoomPhoto'
 import { useToast } from '../../components/Toast'
-import { Button, EmptyState, ErrorState, Field, formatMoney, LoadingState, Modal, PageHeader, SelectField, StatusBadge, statusLabel, TextAreaField } from '../../components/ui'
+import { Button, EmptyState, ErrorState, Field, LoadingState, Modal, PageHeader, Segmented, SelectField, StatusBadge, Switch, TextAreaField } from '../../components/ui'
+import { formatMoney, plural, statusLabel } from '../../format'
 
 export function RoomsAdminPage() {
   const [type, setType] = useState('')
@@ -16,39 +17,36 @@ export function RoomsAdminPage() {
   return (
     <>
       <PageHeader title="Rooms" subtitle="The rooms, their prices and whether they are open for booking." actions={<Button onClick={() => setEditing('new')}>New room</Button>} />
-      <div role="tablist" aria-label="Filter by room type" className="mb-4 flex gap-1 overflow-x-auto">
-        {['', ...(types.data ?? [])].map((t) => (
-          <button key={t || 'all'} role="tab" aria-selected={type === t} onClick={() => setType(t)} className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${type === t ? 'bg-brand-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
-            {t === '' ? 'All' : statusLabel(t)}
-          </button>
-        ))}
-      </div>
+      <Segmented
+        label="Filter by room type"
+        value={type}
+        options={[{ value: '', label: 'All' }, ...(types.data ?? []).map((t) => ({ value: t, label: statusLabel(t) }))]}
+        onChange={setType}
+        className="mb-4 flex-wrap"
+      />
       {rooms.isPending ? (
         <LoadingState />
       ) : rooms.isError ? (
         <ErrorState message={errorMessage(rooms.error)} onRetry={() => rooms.refetch()} />
       ) : rooms.data.length === 0 ? (
-        <EmptyState title="No rooms here" action={<Button onClick={() => setEditing('new')}>Add a room</Button>} />
+        <EmptyState title="No rooms here" />
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <ul className="card divide-y divide-line">
           {rooms.data.map((r) => (
-            <li key={r.id} className={`overflow-hidden rounded-xl border bg-white shadow-sm ${r.active ? 'border-slate-200' : 'border-amber-300'}`}>
-              <RoomPhoto type={r.type} id={r.id} className="h-32 w-full" />
-              <div className="p-4">
-                <div className="flex items-baseline justify-between">
-                  <h2 className="font-semibold text-slate-900">Room {r.number}</h2>
-                  <span className="text-sm font-medium text-slate-900">{formatMoney(r.pricePerNight)}</span>
-                </div>
-                <p className="text-sm text-slate-600">
-                  {statusLabel(r.type)} · floor {r.floor} · up to {r.capacity} guests
+            <li key={r.id} className="flex flex-wrap items-center gap-4 p-3">
+              <RoomPhoto type={r.type} id={r.id} className="hidden h-16 w-24 shrink-0 sm:block" />
+              <div className="min-w-0 flex-1 basis-52">
+                <h2 className="flex flex-wrap items-center gap-3 font-semibold">
+                  Room {r.number} <StatusBadge status={r.active ? 'OPEN' : 'CLOSED'} label={r.active ? 'Open for booking' : 'Closed'} />
+                </h2>
+                <p className="text-muted">
+                  {statusLabel(r.type)}, floor {r.floor}, up to {plural(r.capacity, 'guest')}
                 </p>
-                <div className="mt-3 flex items-center justify-between">
-                  <StatusBadge status={r.active ? 'ACTIVE' : 'CLOSED'} />
-                  <Button variant="secondary" small onClick={() => setEditing(r)}>
-                    Edit
-                  </Button>
-                </div>
               </div>
+              <p className="font-semibold">{formatMoney(r.pricePerNight)} a night</p>
+              <Button compact variant="secondary" onClick={() => setEditing(r)} aria-label={`Edit room ${r.number}`}>
+                Edit
+              </Button>
             </li>
           ))}
         </ul>
@@ -105,11 +103,11 @@ function RoomFormModal({ room, onClose }: { room: Room | null; onClose: () => vo
     <Modal title={room ? `Edit room ${room.number}` : 'New room'} onClose={onClose}>
       <form onSubmit={submit} noValidate className="space-y-4">
         {formError && (
-          <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+          <p role="alert" className="border border-bad bg-bad-soft p-3 font-medium text-bad">
             {formError}
           </p>
         )}
-        <div className="grid grid-cols-3 gap-4">
+        <div className="grid gap-4 sm:grid-cols-3">
           <Field label="Number" maxLength={10} value={form.number} onChange={set('number')} error={fieldErrors.number} />
           <SelectField label="Type" value={form.type} onChange={set('type')} error={fieldErrors.type}>
             <option value="">Choose…</option>
@@ -121,19 +119,19 @@ function RoomFormModal({ room, onClose }: { room: Room | null; onClose: () => vo
           </SelectField>
           <Field label="Floor" type="number" min={0} value={form.floor} onChange={set('floor')} error={fieldErrors.floor} />
         </div>
-        <div className="grid grid-cols-2 gap-4">
-          <Field label="Price per night (₹)" type="number" min={100} value={form.pricePerNight} onChange={set('pricePerNight')} error={fieldErrors.pricePerNight} />
-          <Field label="Sleeps up to" type="number" min={1} max={10} value={form.capacity} onChange={set('capacity')} error={fieldErrors.capacity} />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Price per night (₹)" type="number" min={100} value={form.pricePerNight} onChange={set('pricePerNight')} error={fieldErrors.pricePerNight} hint="Bookings already made keep their price" />
+          <Field label="Sleeps up to" type="number" min={1} max={10} value={form.capacity} onChange={set('capacity')} error={fieldErrors.capacity} hint="Cannot go below a coming stay" />
         </div>
         <TextAreaField label="Description" rows={2} maxLength={500} value={form.description} onChange={set('description')} error={fieldErrors.description} />
         <Field label="Amenities" placeholder="Wi-Fi, Air conditioning, Minibar" value={form.amenities} onChange={set('amenities')} error={fieldErrors.amenities} hint="Separate with commas" />
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input type="checkbox" checked={form.active} onChange={(e) => setForm((f) => ({ ...f, active: e.target.checked }))} />
-          Open for booking (untick while it is closed for renovation)
-        </label>
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="flex items-center gap-2">
+          <Switch checked={form.active} onChange={(active) => setForm((f) => ({ ...f, active }))} label="Open for booking" />
+          <span aria-hidden="true">Open for booking (switch off while it is closed for renovation)</span>
+        </div>
+        <div className="flex flex-wrap justify-end gap-3 pt-2">
           <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
-            Cancel
+            Back
           </Button>
           <Button type="submit" loading={save.isPending}>
             {room ? 'Save changes' : 'Add room'}

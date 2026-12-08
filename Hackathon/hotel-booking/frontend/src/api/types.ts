@@ -66,6 +66,18 @@ export interface Booking {
   cancelReason: string | null
   canCancel: boolean
   autoCancelled: number
+  /** only on the hotel's list, for pending requests: other pending requests for the same room and nights (confirming releases them) */
+  rivals: Rival[]
+  /** only on the hotel's list, for pending requests: a confirmed stay that already blocks them */
+  conflictsWith: Rival | null
+}
+
+export interface Rival {
+  number: string
+  guestName: string
+  checkIn: string
+  checkOut: string
+  requestedAt: string
 }
 
 export interface BookingInput {
@@ -118,4 +130,6 @@ export interface Dashboard {
   revenueThisMonth: number
   byType: TypeStats[]
   nextArrivals: Booking[]
+  bookedThisMonth: number
+  completedThisMonth: number
 }
