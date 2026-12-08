@@ -2,8 +2,9 @@ import { Link, Navigate, Route, Routes } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
 import { homePathFor, RequireRole } from './auth/RequireRole'
 import { Layout } from './components/Layout'
-import { AdminDashboardPage } from './pages/admin/AdminDashboardPage'
-import { AdminEventsPage } from './pages/admin/AdminEventsPage'
+import { DashboardPage } from './pages/admin/DashboardPage'
+import { EventPage } from './pages/admin/EventPage'
+import { EventsAdminPage } from './pages/admin/EventsAdminPage'
 import { EventsPage } from './pages/employee/EventsPage'
 import { MyRegistrationsPage } from './pages/employee/MyRegistrationsPage'
 import { LoginPage } from './pages/LoginPage'
@@ -16,13 +17,13 @@ function Home() {
 
 function NotFound() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-2 px-4 text-center">
-      <p className="text-5xl font-semibold text-slate-300">404</p>
-      <p className="text-slate-600">That page doesn’t exist.</p>
-      <Link to="/" className="font-medium text-brand-700 hover:underline">
-        Go home
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-3 px-4 text-center">
+      <p className="font-display text-6xl font-medium text-muted">404</p>
+      <h1 className="text-xl font-semibold">That page doesn’t exist</h1>
+      <Link to="/" className="btn btn-secondary">
+        Go to the start
       </Link>
-    </div>
+    </main>
   )
 }
 
@@ -42,8 +43,9 @@ export default function App() {
 
       <Route element={<RequireRole role="EVENT_ADMIN" />}>
         <Route element={<Layout />}>
-          <Route path="/admin" element={<AdminDashboardPage />} />
-          <Route path="/admin/events" element={<AdminEventsPage />} />
+          <Route path="/admin" element={<DashboardPage />} />
+          <Route path="/admin/events" element={<EventsAdminPage />} />
+          <Route path="/admin/events/:id" element={<EventPage />} />
         </Route>
       </Route>
 

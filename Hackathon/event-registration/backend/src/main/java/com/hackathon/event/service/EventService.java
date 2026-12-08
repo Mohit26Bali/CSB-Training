@@ -84,6 +84,14 @@ public class EventService {
         return toResponses(inOrder(events.adminIds(status, Paging.like(search), Paging.of(page, size))), null, now());
     }
 
+    /** One event with its seat counts. */
+    @PreAuthorize("hasRole('EVENT_ADMIN')")
+    @Transactional(readOnly = true)
+    public EventResponse get(Long id) {
+        Event event = events.findById(id).orElseThrow(() -> new ResourceNotFoundException("Event not found with id " + id));
+        return toResponses(List.of(event), null, now()).get(0);
+    }
+
     @PreAuthorize("hasRole('EVENT_ADMIN')")
     @Transactional
     public EventResponse create(EventRequest request, String admin) {

@@ -33,8 +33,8 @@ Without the profile the app needs `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET`,
 
 ## Features
 
-- **Employee:** browse upcoming published events (search by title, venue or description, filter by category) with live seat counts; register in one click; join the waitlist of a full event and see the position in the queue; cancel until the event starts; a list of all own registrations.
-- **Event admin:** create events as drafts, edit, publish, cancel (which releases every registration); see the participants of each event (confirmed first, then the waitlist in order); a dashboard of seats filled and waitlist sizes per event.
+- **Employee:** upcoming events as a day-by-day agenda with search, category filter and "only events I am in"; seats shown as a bar and in words; register in one step, or join the waitlist of a full event; an event that overlaps one you already hold is marked and asked to be confirmed; cancel until the event starts, with an optional reason. **My registrations** puts what changed first: a seat that came from the waitlist, an event that was moved (and where it used to be), an event that was cancelled or a removal, each with the reason; then the events to come, and past events on request.
+- **Event admin:** a dashboard (upcoming events, seats taken, waitlists, events starting this week, and what needs attention: full events and unpublished drafts); an events list with status tabs, search and paging; create a draft, edit, publish, and cancel with a reason that the registered people see; one page per event with its participants (search, paging, remove one with a reason, download as CSV).
 - Search and filter, participant-count dashboard and waitlist (the case's bonus features).
 
 ## Business rules
@@ -49,34 +49,45 @@ Without the profile the app needs `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET`,
 | A new event must start in the future, end after it starts, use a known category and have a capacity between 1 and 5000 | `400` with a field error each |
 | Started or cancelled events cannot be edited; started events cannot be cancelled; only drafts can be published | `400` / `409` |
 | Only the owner can cancel a registration, and only once | `403` / `409` |
+| Registering for an event that overlaps one the employee already holds (confirmed or waitlisted) needs `allowOverlap: true`; without it the other event is named. The back-to-back case (one ends as the next starts) is not an overlap | `409` |
+| Cancelling an event keeps each registration, marked as ended by the organiser, with the event's reason, for 30 days. Moving a published event that has registrations remembers where and when it was | automatic |
+| An admin can remove one participant, with a required reason that the person sees; a freed seat goes to the first person waiting | `200` / `400` / `409` |
 | Only admins manage events; only employees register | `403` |
 
 **Concurrency:** registering takes a row lock on the event (under `READ_COMMITTED`), so when many employees go for the last seat exactly one wins and the rest get a clear `409`; a unique (event, employee) constraint settles double clicks; cancelling and capacity changes use the same lock, so the waitlist never over-fills. The tests check all three with parallel threads.
 
-Cancelling keeps the registration row (status CANCELLED) and registering again re-activates it at the back of the queue, which keeps the unique constraint simple.
+Cancelling keeps the registration row (status CANCELLED) and registering again re-activates it at the back of the queue, which keeps the unique constraint simple. Every cancellation records who ended it (`cancelledBy`) and an optional reason; every waitlist promotion records when (`promotedAt`).
+Registering also locks the employee's row (after the event's), so two registrations by one person are checked for a clash one at a time. Times come from `app.timezone` (default `Asia/Kolkata`, or `APP_TIMEZONE`).
 Each event response carries the caller's own status (`myStatus`, `myRegistrationId`) so the UI shows Register, Join waitlist or Cancel.
 
 ## API
 
-All endpoints except login and register need `Authorization: Bearer <token>`.
+All endpoints except login, register and health need `Authorization: Bearer <token>`.
+
+Every list takes optional `page` (from 0) and `size` (1 to 100); without them the whole list comes back, as before. `search` ignores case and treats `%` and `_` as ordinary text. Every response carries an `X-Request-Id`, which also appears on the matching log lines.
 
 | Method | URL | Role | Purpose |
 |---|---|---|---|
+| GET | /api/health | public | `{"status":"UP"}` |
 | POST | /api/auth/login | public | Log in, returns a token |
 | POST | /api/auth/register | public | Create an account (always the lowest role) |
 | GET | /api/auth/me | any | Current user |
-| GET | /api/events?search=&category= | any | Upcoming published events with seat counts and own status |
+| GET | /api/events?search=&category=&page=&size= | any | Upcoming published events with seat counts, own status and `clashesWith` |
 | GET | /api/events/categories | any | Event categories |
-| POST | /api/registrations | EMPLOYEE | Register `{eventId, joinWaitlist?}` |
-| GET | /api/registrations/my | EMPLOYEE | Own registrations with waitlist position |
+| POST | /api/registrations | EMPLOYEE | Register `{eventId, joinWaitlist?, allowOverlap?}` |
+| GET | /api/registrations/my?scope=&page=&size= | EMPLOYEE | Own registrations by event start (`scope` all, upcoming or past), with waitlist place, and those an organiser ended |
 | DELETE | /api/registrations/{id} | EMPLOYEE | Cancel own registration (promotes the waitlist) |
-| GET | /api/admin/events?status= | EVENT_ADMIN | All events |
+| POST | /api/registrations/{id}/cancel | EMPLOYEE | The same, with an optional `{reason}` |
+| GET | /api/admin/events?status=&search=&page=&size= | EVENT_ADMIN | All events |
+| GET | /api/admin/events/{id} | EVENT_ADMIN | One event with its seat counts |
 | POST | /api/admin/events | EVENT_ADMIN | Create a draft `{title, category, venue, description, startsAt, endsAt, capacity}` |
 | PUT | /api/admin/events/{id} | EVENT_ADMIN | Edit an event |
 | PUT | /api/admin/events/{id}/publish | EVENT_ADMIN | Publish a draft |
 | PUT | /api/admin/events/{id}/cancel | EVENT_ADMIN | Cancel an event and its registrations |
-| GET | /api/admin/events/{id}/participants | EVENT_ADMIN | Confirmed participants, then the waitlist |
-| GET | /api/admin/dashboard | EVENT_ADMIN | Seats filled and waitlists per event |
+| POST | /api/admin/events/{id}/cancel | EVENT_ADMIN | The same, with an optional `{reason}` the registered people see |
+| GET | /api/admin/events/{id}/participants?search=&page=&size= | EVENT_ADMIN | Confirmed participants, then the waitlist |
+| POST | /api/admin/registrations/{id}/remove | EVENT_ADMIN | Remove one participant `{reason}` (required) |
+| GET | /api/admin/dashboard | EVENT_ADMIN | Seats filled and waitlists per event, full events, drafts, events starting this week |
 
 Errors share one shape, and validation errors list each bad field so the UI can mark the right input:
 
@@ -92,26 +103,31 @@ React (5118) / Postman  ->  Controller  ->  Service  ->  Repository  ->  MySQL
 
 ```
 backend/src/main/java/com/hackathon/event
-├── config        SecurityConfig (JWT filter chain, CORS), DataInitializer (demo data)
-├── security      JwtService, JwtAuthenticationFilter, JSON 401/403 handlers
-├── controller    AuthController, EventController (employee), AdminController
+├── config        SecurityConfig (JWT filter chain, CORS), ClockConfig, RequiredSettings, DataInitializer (demo data)
+├── security      JwtService, JwtAuthenticationFilter, RequestIdFilter, JSON 401/403 handlers
+├── controller    AuthController, HealthController, EventController (employee), AdminController
 ├── service       EventService (events, dashboard), RegistrationService (capacity, waitlist, locking), AuthService, LoginAttemptService
 ├── repo          UserRepository, EventRepository (row lock), RegistrationRepository
 ├── entity        User, Event, Registration, Role, EventStatus, RegistrationStatus
 ├── dto           requests and responses, ErrorResponse
 └── exception     GlobalExceptionHandler and the business exceptions
-frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav, demo accounts)
+frontend/src      api (typed client) · auth (session, route guard) · components (ui kit, parts, dialogs) · pages · format.ts (tested helpers) · config.ts (branding, nav)
 ```
 
 Controllers handle HTTP only, services hold the business rules, repositories only query.
-Data processing in the services uses Java Streams. Tables are created by Hibernate: `users`, `events` and `registrations` (event and user FKs, **UNIQUE (event, user)**, status, registration time).
+Lists are paged and searched in SQL (ids first, then the rows), seat counts come from one grouped query for the events on the page, and waitlist places from one ids-only query. Tables are created by Hibernate: `users`, `events` (with the cancel reason and where and when a moved event used to be) and `registrations` (event and user FKs, **UNIQUE (event, user)**, status, registration time, when a seat came from the waitlist, who ended it and why).
 
 ## Tests
 
 ```bash
 cd backend
-./mvnw test        # 30 tests on in-memory H2 (no MySQL needed): registration rules, capacity, waitlist promotion, admin rules, roles, parallel registrations
+./mvnw test        # 57 tests on in-memory H2 (no MySQL needed): clashes, what registrants are told, removals, waitlist, paging, roles, parallel registrations and removals
+cd ../frontend
+npm test           # 13 unit tests for the display helpers and the CSV writer
+npm run e2e        # 43 browser tests in Edge: every flow, WCAG 2.2 AA (axe) in light and dark, layout at 390, 768, 1024 and 1440 px, keyboard and dialogs
 ```
+
+`npm run e2e` starts its own backend on in-memory H2 (ports 8118 and 5118 must be free) and never touches MySQL.
 
 API walkthrough with the Postman CLI (backend must be running; the run is repeatable):
 
@@ -119,7 +135,7 @@ API walkthrough with the Postman CLI (backend must be running; the run is repeat
 postman collection run docs/postman/Event.postman_collection.json
 ```
 
-It runs 55 requests (92 assertions). It registers a fresh employee and creates a uniquely named event each run, so it can be run many times. You can also import the file into the Postman app.
+It runs 97 requests (156 assertions). It registers fresh employees and creates uniquely named events each run, so it can be run many times. You can also import the file into the Postman app.
 
 ## Configuration
 
@@ -127,15 +143,14 @@ Environment variables override the defaults in `application.properties`:
 `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET` (32+ characters) are required: the app names any that is missing and stops. The `dev`
 profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data).
 
-## Images
-
-The login-page photos in `frontend/public/hero` come from [Pexels](https://www.pexels.com) (free licence)
-and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `PEXELS_API_KEY`).
-
 ## Known limitations
 
+Recorded when the project was closed; none of these are built.
+
 - Registrations are not approved individually: they are confirmed automatically while seats last (the waitlist covers the rest).
-- There are no email notifications when a waitlisted person is promoted.
-- Searching and filtering is done in memory (Java Streams), which is fine for one company's events but would need paging at scale.
+- There are no e-mail or push notifications: people see what changed on My registrations (a seat from the waitlist, a moved or cancelled event, a removal), not in their inbox. There is no registration deadline, check-in or QR ticket, recurring events, guests, or calendar invitations; these need business rules the use case does not give.
+- Registering again after cancelling goes to the back of the waitlist (kept as it was).
+- The list pages do not know their total, so they show Previous and Next rather than page numbers.
 - Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.
+- New columns (`cancel_reason`, `cancelled_at`, `previous_starts_at`, `previous_venue`, `changed_at` on events; `promoted_at`, `cancelled_by`, `cancel_reason`, `cancelled_at` on registrations) are added by Hibernate (`ddl-auto=update`); check them on your own MySQL after the first start.

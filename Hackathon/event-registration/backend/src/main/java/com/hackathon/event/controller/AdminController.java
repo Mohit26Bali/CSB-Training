@@ -44,6 +44,11 @@ public class AdminController {
         return events.listAll(status, search, page, size);
     }
 
+    @GetMapping("/events/{id}")
+    public EventResponse one(@PathVariable Long id) {
+        return events.get(id);
+    }
+
     @PostMapping("/events")
     public ResponseEntity<EventResponse> create(@Valid @RequestBody EventRequest body, Authentication authentication) {
         return ResponseEntity.status(HttpStatus.CREATED).body(events.create(body, authentication.getName()));

@@ -132,6 +132,13 @@ class EventApiTest {
     }
 
     @Test
+    void oneEventCanBeReadByTheAdminOnly() throws Exception {
+        mvc.perform(get("/api/admin/events/" + morning).header("Authorization", admin)).andExpect(status().isOk()).andExpect(jsonPath("$.title").value("Morning Talk"));
+        mvc.perform(get("/api/admin/events/" + morning).header("Authorization", employee)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/admin/events/999999").header("Authorization", admin)).andExpect(status().isNotFound());
+    }
+
+    @Test
     void listsTakeSearchScopeAndPagingParameters() throws Exception {
         register(employee, morning, "");
         mvc.perform(get("/api/events?search=noon&page=0&size=5").header("Authorization", employee))

@@ -33,6 +33,13 @@ export interface EventItem {
   past: boolean
   myStatus: RegistrationStatus | null
   myRegistrationId: number | null
+  /** titles of other events the caller holds a seat at that overlap this one */
+  clashesWith: string[]
+  cancelReason: string | null
+  /** where and when a moved event used to be */
+  previousStartsAt: string | null
+  previousVenue: string | null
+  changedAt: string | null
 }
 
 export interface EventInput {
@@ -52,12 +59,24 @@ export interface Registration {
   eventCategory: string
   venue: string
   startsAt: string
+  endsAt: string
   eventStatus: EventStatus
   username: string
   fullname: string
   status: RegistrationStatus
   waitlistPosition: number | null
   registeredAt: string
+  /** when a seat came from the waitlist */
+  promotedAt: string | null
+  cancelledBy: string | null
+  cancelReason: string | null
+  cancelledAt: string | null
+  /** an admin ended it: the event was cancelled, or the person was removed */
+  cancelledByOrganiser: boolean
+  eventCancelReason: string | null
+  previousStartsAt: string | null
+  previousVenue: string | null
+  changedAt: string | null
 }
 
 export interface EventStats {
@@ -78,4 +97,7 @@ export interface Dashboard {
   confirmedSeats: number
   waitlisted: number
   events: EventStats[]
+  fullEvents: number
+  drafts: number
+  startingThisWeek: number
 }
