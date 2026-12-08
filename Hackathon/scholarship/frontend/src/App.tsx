@@ -2,9 +2,9 @@ import { Link, Navigate, Route, Routes } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
 import { homePathFor, RequireRole } from './auth/RequireRole'
 import { Layout } from './components/Layout'
-import { ApplicationsPage } from './pages/admin/ApplicationsPage'
+import { OverviewPage } from './pages/admin/OverviewPage'
 import { ProgramsAdminPage } from './pages/admin/ProgramsAdminPage'
-import { StatisticsPage } from './pages/admin/StatisticsPage'
+import { ReviewPage } from './pages/admin/ReviewPage'
 import { LoginPage } from './pages/LoginPage'
 import { RegisterPage } from './pages/RegisterPage'
 import { MyApplicationsPage } from './pages/student/MyApplicationsPage'
@@ -17,13 +17,13 @@ function Home() {
 
 function NotFound() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-2 px-4 text-center">
-      <p className="text-5xl font-semibold text-slate-300">404</p>
-      <p className="text-slate-600">That page doesn’t exist.</p>
-      <Link to="/" className="font-medium text-brand-700 hover:underline">
-        Go home
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-3 px-4 text-center">
+      <p className="font-display text-6xl font-medium text-muted">404</p>
+      <h1 className="text-xl font-semibold">That page doesn’t exist</h1>
+      <Link to="/" className="btn btn-secondary">
+        Go to the start
       </Link>
-    </div>
+    </main>
   )
 }
 
@@ -43,8 +43,8 @@ export default function App() {
 
       <Route element={<RequireRole role="SCHOLARSHIP_ADMIN" />}>
         <Route element={<Layout />}>
-          <Route path="/admin" element={<StatisticsPage />} />
-          <Route path="/admin/applications" element={<ApplicationsPage />} />
+          <Route path="/admin" element={<OverviewPage />} />
+          <Route path="/admin/applications" element={<ReviewPage />} />
           <Route path="/admin/programs" element={<ProgramsAdminPage />} />
         </Route>
       </Route>
