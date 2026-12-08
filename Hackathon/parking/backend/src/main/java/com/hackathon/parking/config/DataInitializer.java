@@ -149,7 +149,7 @@ public class DataInitializer implements CommandLineRunner {
             } else if (CANCELLED.contains(name)) {
                 ParkingRequest r = new ParkingRequest(employee, vehicle, null, "Started cycling to work.");
                 r.setCreatedAt(now.minusDays(9));
-                r.cancel();
+                r.cancel(employee.getUsername(), null, r.getCreatedAt().plusDays(1));
                 toRequest.add(r);
             } else {
                 int index;

@@ -16,7 +16,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.hackathon.parking.dto.AllocationResponse;
 import com.hackathon.parking.dto.ApproveBody;
+import com.hackathon.parking.dto.MoveBody;
 import com.hackathon.parking.dto.ParkingDashboard;
+import com.hackathon.parking.dto.ReasonBody;
 import com.hackathon.parking.dto.RejectBody;
 import com.hackathon.parking.dto.RequestResponse;
 import com.hackathon.parking.dto.SlotBody;
@@ -37,8 +39,10 @@ public class AdminController {
     }
 
     @GetMapping("/slots")
-    public List<SlotResponse> slots(@RequestParam(required = false) Integer floor) {
-        return parking.allSlots(floor);
+    public List<SlotResponse> slots(@RequestParam(required = false) Integer floor, @RequestParam(required = false) String status,
+                                    @RequestParam(required = false) String search, @RequestParam(required = false) Integer page,
+                                    @RequestParam(required = false) Integer size) {
+        return parking.allSlots(floor, status, search, page, size);
     }
 
     @PostMapping("/slots")
@@ -52,13 +56,14 @@ public class AdminController {
     }
 
     @GetMapping("/requests")
-    public List<RequestResponse> requests(@RequestParam(required = false) RequestStatus status) {
-        return parking.allRequests(status);
+    public List<RequestResponse> requests(@RequestParam(required = false) RequestStatus status, @RequestParam(required = false) String search,
+                                          @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
+        return parking.allRequests(status, search, page, size);
     }
 
     @PutMapping("/requests/{id}/approve")
     public RequestResponse approve(@PathVariable Long id, @Valid @RequestBody ApproveBody body, Authentication authentication) {
-        return parking.approve(id, body.slotId(), authentication.getName());
+        return parking.approve(id, body.slotId(), Boolean.TRUE.equals(body.allowReserved()), authentication.getName());
     }
 
     @PutMapping("/requests/{id}/reject")
@@ -67,13 +72,20 @@ public class AdminController {
     }
 
     @GetMapping("/allocations")
-    public List<AllocationResponse> allocations(@RequestParam(defaultValue = "true") boolean activeOnly) {
-        return parking.allocations(activeOnly);
+    public List<AllocationResponse> allocations(@RequestParam(defaultValue = "true") boolean activeOnly, @RequestParam(required = false) String search,
+                                                @RequestParam(required = false) Long slotId, @RequestParam(required = false) Integer page,
+                                                @RequestParam(required = false) Integer size) {
+        return parking.allocations(activeOnly, search, slotId, page, size);
     }
 
     @PutMapping("/allocations/{id}/release")
-    public AllocationResponse release(@PathVariable Long id, Authentication authentication) {
-        return parking.release(id, authentication.getName());
+    public AllocationResponse release(@PathVariable Long id, @Valid @RequestBody(required = false) ReasonBody body, Authentication authentication) {
+        return parking.release(id, authentication.getName(), body == null ? null : body.reason());
+    }
+
+    @PutMapping("/allocations/{id}/move")
+    public AllocationResponse move(@PathVariable Long id, @Valid @RequestBody MoveBody body, Authentication authentication) {
+        return parking.move(id, body.slotId(), Boolean.TRUE.equals(body.allowReserved()), authentication.getName(), body.reason());
     }
 
     @GetMapping("/dashboard")

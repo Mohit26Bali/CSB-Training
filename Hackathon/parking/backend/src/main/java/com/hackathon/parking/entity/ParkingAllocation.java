@@ -42,14 +42,26 @@ public class ParkingAllocation {
 
     private String releasedBy;
 
+    @Column(length = 300)
+    private String releaseReason;
+
+    /** The code of the slot the employee was moved from, when this allocation began with a move. */
+    @Column(length = 20)
+    private String movedFrom;
+
     protected ParkingAllocation() {
     }
 
     public ParkingAllocation(ParkingSlot slot, User employee, String vehicleNumber, String allocatedBy) {
+        this(slot, employee, vehicleNumber, allocatedBy, LocalDateTime.now());
+    }
+
+    public ParkingAllocation(ParkingSlot slot, User employee, String vehicleNumber, String allocatedBy, LocalDateTime now) {
         this.slot = slot;
         this.employee = employee;
         this.vehicleNumber = vehicleNumber;
         this.allocatedBy = allocatedBy;
+        this.allocatedAt = now;
     }
 
     public boolean isActive() {
@@ -57,8 +69,25 @@ public class ParkingAllocation {
     }
 
     public void release(String admin) {
-        this.releasedAt = LocalDateTime.now();
+        release(admin, null, LocalDateTime.now());
+    }
+
+    public void release(String admin, String reason, LocalDateTime now) {
+        this.releasedAt = now;
         this.releasedBy = admin;
+        this.releaseReason = reason;
+    }
+
+    public void movedFrom(String slotCode) {
+        this.movedFrom = slotCode;
+    }
+
+    public String getReleaseReason() {
+        return releaseReason;
+    }
+
+    public String getMovedFrom() {
+        return movedFrom;
     }
 
     public Long getId() {

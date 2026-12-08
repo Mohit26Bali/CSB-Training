@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.hackathon.parking.dto.AllocationResponse;
 import com.hackathon.parking.dto.AskBody;
+import com.hackathon.parking.dto.ReasonBody;
 import com.hackathon.parking.dto.RequestResponse;
 import com.hackathon.parking.dto.SlotResponse;
 import com.hackathon.parking.service.ParkingService;
@@ -34,8 +35,9 @@ public class ParkingController {
     }
 
     @GetMapping("/slots")
-    public List<SlotResponse> free(@RequestParam(required = false) Integer floor) {
-        return parking.freeSlots(floor);
+    public List<SlotResponse> free(@RequestParam(required = false) Integer floor, @RequestParam(required = false) Integer page,
+                                   @RequestParam(required = false) Integer size) {
+        return parking.freeSlots(floor, page, size);
     }
 
     @GetMapping("/slots/floors")
@@ -49,13 +51,27 @@ public class ParkingController {
     }
 
     @GetMapping("/parking/requests/my")
-    public List<RequestResponse> mine(Authentication authentication) {
-        return parking.myRequests(authentication.getName());
+    public List<RequestResponse> mine(@RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
+                                      Authentication authentication) {
+        return parking.myRequests(authentication.getName(), page, size);
     }
 
     @DeleteMapping("/parking/requests/{id}")
     public RequestResponse cancel(@PathVariable Long id, Authentication authentication) {
         return parking.cancel(authentication.getName(), id);
+    }
+
+    /** Same as DELETE, and it can carry a reason. */
+    @PostMapping("/parking/requests/{id}/cancel")
+    public RequestResponse cancelWithReason(@PathVariable Long id, @Valid @RequestBody(required = false) ReasonBody body, Authentication authentication) {
+        return parking.cancel(authentication.getName(), id, body == null ? null : body.reason());
+    }
+
+    /** Every slot the employee has held, newest first. */
+    @GetMapping("/parking/allocations/my")
+    public List<AllocationResponse> history(@RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
+                                            Authentication authentication) {
+        return parking.myAllocations(authentication.getName(), page, size);
     }
 
     @GetMapping("/parking/allocation/my")

@@ -49,6 +49,9 @@ public class ParkingRequest {
     @Column(length = 300)
     private String decisionReason;
 
+    /** How many earlier pending requests were passed over when this one was approved. Null on rows from before this was recorded. */
+    private Integer skippedAhead;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "slot_id")
     private ParkingSlot slot;
@@ -57,31 +60,53 @@ public class ParkingRequest {
     }
 
     public ParkingRequest(User employee, String vehicleNumber, Integer preferredFloor, String note) {
+        this(employee, vehicleNumber, preferredFloor, note, LocalDateTime.now());
+    }
+
+    public ParkingRequest(User employee, String vehicleNumber, Integer preferredFloor, String note, LocalDateTime now) {
         this.employee = employee;
         this.vehicleNumber = vehicleNumber;
         this.preferredFloor = preferredFloor;
         this.note = note;
+        this.createdAt = now;
     }
 
     public void approve(String admin, ParkingSlot slot) {
-        decide(RequestStatus.APPROVED, admin, null);
+        approve(admin, slot, 0, LocalDateTime.now());
+    }
+
+    public void approve(String admin, ParkingSlot slot, int skippedAhead, LocalDateTime now) {
+        decide(RequestStatus.APPROVED, admin, null, now);
         this.slot = slot;
+        this.skippedAhead = skippedAhead;
     }
 
     public void reject(String admin, String reason) {
-        decide(RequestStatus.REJECTED, admin, reason);
+        reject(admin, reason, LocalDateTime.now());
+    }
+
+    public void reject(String admin, String reason, LocalDateTime now) {
+        decide(RequestStatus.REJECTED, admin, reason, now);
     }
 
     public void cancel() {
-        this.status = RequestStatus.CANCELLED;
-        this.decidedAt = LocalDateTime.now();
+        cancel(null, null, LocalDateTime.now());
     }
 
-    private void decide(RequestStatus status, String admin, String reason) {
+    /** by is the employee who cancelled; it is kept in decidedBy so the history says who ended the request. */
+    public void cancel(String by, String reason, LocalDateTime now) {
+        decide(RequestStatus.CANCELLED, by, reason, now);
+    }
+
+    private void decide(RequestStatus status, String by, String reason, LocalDateTime now) {
         this.status = status;
-        this.decidedBy = admin;
-        this.decidedAt = LocalDateTime.now();
+        this.decidedBy = by;
+        this.decidedAt = now;
         this.decisionReason = reason;
+    }
+
+    public int getSkippedAhead() {
+        return skippedAhead == null ? 0 : skippedAhead;
     }
 
     public Long getId() {

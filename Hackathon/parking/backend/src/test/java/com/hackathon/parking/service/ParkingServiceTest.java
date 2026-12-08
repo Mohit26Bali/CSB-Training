@@ -234,7 +234,7 @@ class ParkingServiceTest {
         approve(ask("e1", "MH12AB1234"), s1);
         loginAs("admin", Role.PARKING_ADMIN);
         assertThrows(BusinessRuleException.class, () -> parking.updateSlot(s1.getId(), new SlotBody("F1-01", 1, "maintenance")));
-        SlotResponse moved = parking.updateSlot(s1.getId(), new SlotBody("F1-01A", 1, "available"));
+        SlotResponse moved = parking.updateSlot(s1.getId(), new SlotBody("F1-01", 1, "available"));
         assertTrue(moved.occupied());
         assertEquals("Employee 1", moved.occupantName());
         SlotResponse maintenance = parking.updateSlot(s2.getId(), new SlotBody("F1-02", 1, "maintenance"));
