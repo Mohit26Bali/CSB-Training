@@ -246,7 +246,7 @@ class HostelServiceTest {
         FieldValidationException ex = assertThrows(FieldValidationException.class,
                 () -> roomService.update(doubleRoom.getId(), new RoomRequestBody("A-102", 1, "DOUBLE", 1, true)));
         assertEquals("capacity", ex.getField());
-        RoomResponse updated = roomService.update(doubleRoom.getId(), new RoomRequestBody("A-102", 1, "TRIPLE", 3, true));
+        RoomResponse updated = roomService.update(doubleRoom.getId(), new RoomRequestBody("A-102", 1, "DOUBLE", 3, true));
         assertEquals(1, updated.bedsLeft());
         assertEquals(2, updated.occupants().size());
     }

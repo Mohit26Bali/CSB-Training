@@ -37,13 +37,29 @@ public class RoomAllocation {
 
     private LocalDateTime vacatedAt;
 
+    /** Who ended the stay and why. Null while active, and on rows from before this was recorded. */
+    @Column(length = 50)
+    private String vacatedBy;
+
+    @Column(length = 300)
+    private String vacateReason;
+
+    /** The number of the room the student was moved from, when this allocation began with a move. */
+    @Column(length = 20)
+    private String movedFrom;
+
     protected RoomAllocation() {
     }
 
     public RoomAllocation(Room room, User student, String allocatedBy) {
+        this(room, student, allocatedBy, LocalDateTime.now());
+    }
+
+    public RoomAllocation(Room room, User student, String allocatedBy, LocalDateTime now) {
         this.room = room;
         this.student = student;
         this.allocatedBy = allocatedBy;
+        this.allocatedAt = now;
     }
 
     public boolean isActive() {
@@ -51,7 +67,29 @@ public class RoomAllocation {
     }
 
     public void vacate() {
-        this.vacatedAt = LocalDateTime.now();
+        vacate(null, null, LocalDateTime.now());
+    }
+
+    public void vacate(String by, String reason, LocalDateTime now) {
+        this.vacatedAt = now;
+        this.vacatedBy = by;
+        this.vacateReason = reason;
+    }
+
+    public void movedFrom(String roomNumber) {
+        this.movedFrom = roomNumber;
+    }
+
+    public String getVacatedBy() {
+        return vacatedBy;
+    }
+
+    public String getVacateReason() {
+        return vacateReason;
+    }
+
+    public String getMovedFrom() {
+        return movedFrom;
     }
 
     public Long getId() {

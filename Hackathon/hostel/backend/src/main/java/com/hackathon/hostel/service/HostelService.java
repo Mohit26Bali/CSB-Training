@@ -1,10 +1,12 @@
 package com.hackathon.hostel.service;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -36,7 +38,8 @@ import com.hackathon.hostel.repo.UserRepository;
 
 /**
  * Room requests and allocations. Approving locks the room row, then the student row, then loads the request, so a bed
- * can only be given once and a student can only end up in one room, however many admins click at the same time.
+ * can only be given once and a student can only end up in one room, however many admins click at the same time. Moving a
+ * resident locks both rooms (lowest id first, so two moves cannot wait on each other) and then the student.
  */
 @Service
 public class HostelService {
@@ -46,14 +49,16 @@ public class HostelService {
     private final RoomRepository rooms;
     private final UserRepository users;
     private final RoomService roomService;
+    private final Clock clock;
 
     public HostelService(RoomRequestRepository requests, RoomAllocationRepository allocations, RoomRepository rooms,
-                         UserRepository users, RoomService roomService) {
+                         UserRepository users, RoomService roomService, Clock clock) {
         this.requests = requests;
         this.allocations = allocations;
         this.rooms = rooms;
         this.users = users;
         this.roomService = roomService;
+        this.clock = clock;
     }
 
     // ---------- student ----------
@@ -71,22 +76,33 @@ public class HostelService {
             throw new ConflictException("You already have a pending request. Cancel it first to send a new one.");
         }
         String note = body.note() == null || body.note().isBlank() ? null : body.note().trim();
-        RoomRequest saved = requests.save(new RoomRequest(student, preferred, note));
-        return RequestResponse.from(saved, queuePositions().get(saved.getId()));
+        RoomRequest saved = requests.save(new RoomRequest(student, preferred, note, now()));
+        return RequestResponse.from(saved, (int) requests.countPendingAhead(saved.getCreatedAt(), saved.getId()) + 1);
     }
 
     @PreAuthorize("hasRole('STUDENT')")
     @Transactional(readOnly = true)
     public List<RequestResponse> myRequests(String username) {
+        return myRequests(username, null, null);
+    }
+
+    /** Newest first. page (from 0) and size (1 to 100) are optional. */
+    @PreAuthorize("hasRole('STUDENT')")
+    @Transactional(readOnly = true)
+    public List<RequestResponse> myRequests(String username, Integer page, Integer size) {
         User student = findStudent(username);
-        Map<Long, Integer> positions = queuePositions();
-        return requests.findByStudentOrderByCreatedAtDesc(student).stream()
-                .map(r -> RequestResponse.from(r, positions.get(r.getId()))).collect(Collectors.toList());
+        return respond(inOrder(requests.mineIds(student, Paging.of(page, size))));
     }
 
     @PreAuthorize("hasRole('STUDENT')")
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RequestResponse cancel(String username, Long id) {
+        return cancel(username, id, null);
+    }
+
+    @PreAuthorize("hasRole('STUDENT')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public RequestResponse cancel(String username, Long id, String reason) {
         RoomRequestRepository.Peek peek = requests.peek(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Request not found with id " + id));
         if (!peek.getStudentUsername().equals(username)) {
@@ -98,7 +114,7 @@ public class HostelService {
             throw new InvalidStatusException("Only a pending request can be cancelled; this one is "
                     + request.getStatus().name().toLowerCase(Locale.ROOT));
         }
-        request.cancel();
+        request.cancel(username, clean(reason), now());
         return RequestResponse.from(request, null);
     }
 
@@ -110,16 +126,24 @@ public class HostelService {
 
     // ---------- admin ----------
 
-    /** Pending requests come oldest first: that is the waiting list. */
+    /** Pending requests come first, oldest first: that is the waiting list. Everything else follows, newest first. */
     @PreAuthorize("hasRole('HOSTEL_ADMIN')")
     @Transactional(readOnly = true)
     public List<RequestResponse> allRequests(RequestStatus status) {
-        Map<Long, Integer> positions = queuePositions();
-        return requests.findAllByOrderByCreatedAtAsc().stream()
-                .filter(r -> status == null || r.getStatus() == status)
-                .map(r -> RequestResponse.from(r, positions.get(r.getId()))).collect(Collectors.toList());
+        return allRequests(status, null, null, null);
     }
 
+    /** search matches the student's name or username, or the room given. page (from 0) and size (1 to 100) are optional. */
+    @PreAuthorize("hasRole('HOSTEL_ADMIN')")
+    @Transactional(readOnly = true)
+    public List<RequestResponse> allRequests(RequestStatus status, String search, Integer page, Integer size) {
+        return respond(inOrder(requests.queueIds(status, Paging.like(search), Paging.of(page, size))));
+    }
+
+    /**
+     * Allocates a room. A warden may approve a request ahead of the line or into a room of another type than the student asked for;
+     * the response says how many earlier requests were passed (skippedAhead) and whether the type differs (typeDiffers).
+     */
     @PreAuthorize("hasRole('HOSTEL_ADMIN')")
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RequestResponse approve(Long id, Long roomId, String admin) {
@@ -140,8 +164,10 @@ public class HostelService {
         if (roomService.occupiedBeds(room) >= room.getCapacity()) {
             throw new ConflictException("Room " + room.getNumber() + " is full");
         }
-        allocations.save(new RoomAllocation(room, student, admin));
-        request.approve(admin, room);
+        LocalDateTime now = now();
+        int skipped = (int) requests.countPendingAhead(request.getCreatedAt(), request.getId());
+        allocations.save(new RoomAllocation(room, student, admin, now));
+        request.approve(admin, room, skipped, now);
         return RequestResponse.from(request, null);
     }
 
@@ -155,21 +181,38 @@ public class HostelService {
         if (request.getStatus() != RequestStatus.PENDING) {
             throw new InvalidStatusException("This request is already " + request.getStatus().name().toLowerCase(Locale.ROOT));
         }
-        request.reject(admin, reason.trim());
+        request.reject(admin, reason.trim(), now());
         return RequestResponse.from(request, null);
     }
 
     @PreAuthorize("hasRole('HOSTEL_ADMIN')")
     @Transactional(readOnly = true)
     public List<AllocationResponse> allocations(boolean activeOnly) {
-        return allocations.findAllByOrderByAllocatedAtDesc().stream()
-                .filter(a -> !activeOnly || a.isActive()).map(AllocationResponse::from).collect(Collectors.toList());
+        return allocations(activeOnly, null, null, null, null);
+    }
+
+    /** Newest first. search matches the student's name or username or the room number; roomId limits it to one room. */
+    @PreAuthorize("hasRole('HOSTEL_ADMIN')")
+    @Transactional(readOnly = true)
+    public List<AllocationResponse> allocations(boolean activeOnly, String search, Long roomId, Integer page, Integer size) {
+        List<Long> ids = allocations.allocationIds(activeOnly, roomId, Paging.like(search), Paging.of(page, size));
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, RoomAllocation> byId = allocations.findByIdIn(ids).stream().collect(Collectors.toMap(RoomAllocation::getId, a -> a));
+        return ids.stream().map(byId::get).map(AllocationResponse::from).collect(Collectors.toList());
     }
 
     /** The student leaves; the bed becomes free for the next request. */
     @PreAuthorize("hasRole('HOSTEL_ADMIN')")
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public AllocationResponse vacate(Long id) {
+        return vacate(id, null, null);
+    }
+
+    @PreAuthorize("hasRole('HOSTEL_ADMIN')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AllocationResponse vacate(Long id, String admin, String reason) {
         Long roomId = allocations.roomIdOf(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Allocation not found with id " + id));
         rooms.findByIdForUpdate(roomId);
@@ -177,41 +220,109 @@ public class HostelService {
         if (!fresh.isActive()) {
             throw new InvalidStatusException("This student has already left the room");
         }
-        fresh.vacate();
+        fresh.vacate(admin, clean(reason), now());
         return AllocationResponse.from(fresh);
     }
 
+    /**
+     * Moves a resident into another room in one step: the old stay is ended (with who and why) and a new one begins in the same moment,
+     * so the student is never without a bed, and a move that cannot happen changes nothing.
+     */
+    @PreAuthorize("hasRole('HOSTEL_ADMIN')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AllocationResponse move(Long id, Long targetRoomId, String admin, String reason) {
+        Long fromId = allocations.roomIdOf(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Allocation not found with id " + id));
+        if (!rooms.existsById(targetRoomId)) {
+            throw new FieldValidationException("roomId", "That room does not exist");
+        }
+        Room from;
+        Room to;
+        if (fromId.equals(targetRoomId)) {
+            from = to = rooms.findByIdForUpdate(fromId).orElseThrow();
+        } else if (fromId < targetRoomId) {
+            from = rooms.findByIdForUpdate(fromId).orElseThrow();
+            to = rooms.findByIdForUpdate(targetRoomId).orElseThrow();
+        } else {
+            to = rooms.findByIdForUpdate(targetRoomId).orElseThrow();
+            from = rooms.findByIdForUpdate(fromId).orElseThrow();
+        }
+        RoomAllocation current = allocations.findById(id).orElseThrow(); // loaded only after the rooms are locked
+        if (!current.isActive()) {
+            throw new InvalidStatusException("This student has already left the room");
+        }
+        if (from.getId().equals(to.getId())) {
+            throw new FieldValidationException("roomId", current.getStudent().getFullname() + " already lives in room " + to.getNumber());
+        }
+        users.findByUsernameForUpdate(current.getStudent().getUsername());
+        if (!to.isActive()) {
+            throw new BusinessRuleException("Room " + to.getNumber() + " is closed for maintenance");
+        }
+        if (roomService.occupiedBeds(to) >= to.getCapacity()) {
+            throw new ConflictException("Room " + to.getNumber() + " is full");
+        }
+        LocalDateTime now = now();
+        String why = clean(reason);
+        current.vacate(admin, why == null ? "Moved to room " + to.getNumber() : why, now);
+        RoomAllocation next = new RoomAllocation(to, current.getStudent(), admin, now);
+        next.movedFrom(from.getNumber());
+        return AllocationResponse.from(allocations.save(next));
+    }
+
+    /** Beds, residents and room counts cover open rooms only; residents of a closed room are counted on their own. */
     @PreAuthorize("hasRole('HOSTEL_ADMIN')")
     @Transactional(readOnly = true)
     public HostelDashboard dashboard() {
         List<Room> all = rooms.findAllByOrderByFloorAscNumberAsc();
-        Map<Long, Long> occupiedByRoom = allocations.findByVacatedAtIsNull().stream()
-                .collect(Collectors.groupingBy(a -> a.getRoom().getId(), Collectors.counting()));
-        List<Room> usable = all.stream().filter(Room::isActive).collect(Collectors.toList());
-        int beds = usable.stream().mapToInt(Room::getCapacity).sum();
-        int occupied = (int) occupiedByRoom.values().stream().mapToLong(Long::longValue).sum();
-        int fullRooms = (int) usable.stream().filter(r -> occupiedByRoom.getOrDefault(r.getId(), 0L) >= r.getCapacity()).count();
-        Map<RoomType, List<Room>> byType = all.stream().collect(Collectors.groupingBy(Room::getType));
+        Map<Long, Long> residents = roomService.residentCounts();
+        List<Room> open = all.stream().filter(Room::isActive).collect(Collectors.toList());
+        int beds = open.stream().mapToInt(Room::getCapacity).sum();
+        int occupied = open.stream().mapToInt(r -> residents.getOrDefault(r.getId(), 0L).intValue()).sum();
+        int inClosed = all.stream().filter(r -> !r.isActive()).mapToInt(r -> residents.getOrDefault(r.getId(), 0L).intValue()).sum();
+        int fullRooms = (int) open.stream().filter(r -> residents.getOrDefault(r.getId(), 0L) >= r.getCapacity()).count();
+        Map<RoomType, List<Room>> byType = open.stream().collect(Collectors.groupingBy(Room::getType));
         List<TypeOccupancy> types = Arrays.stream(RoomType.values()).filter(byType::containsKey).map(t -> {
             List<Room> list = byType.get(t);
             return new TypeOccupancy(t.name(), list.size(), list.stream().mapToInt(Room::getCapacity).sum(),
-                    list.stream().mapToInt(r -> occupiedByRoom.getOrDefault(r.getId(), 0L).intValue()).sum());
+                    list.stream().mapToInt(r -> residents.getOrDefault(r.getId(), 0L).intValue()).sum());
         }).collect(Collectors.toList());
-        long pending = requests.findAllByOrderByCreatedAtAsc().stream().filter(r -> r.getStatus() == RequestStatus.PENDING).count();
         return new HostelDashboard(all.size(), beds, occupied, Math.max(0, beds - occupied),
-                beds == 0 ? 0 : (int) Math.round(100.0 * occupied / beds), pending, fullRooms, types);
+                beds == 0 ? 0 : (int) Math.round(100.0 * occupied / beds), requests.countByStatus(RequestStatus.PENDING), fullRooms,
+                types, all.size() - open.size(), inClosed, requests.oldestPending());
     }
 
     // ---------- helpers ----------
+
+    private LocalDateTime now() {
+        // the database keeps microseconds, so a time read back must equal the one we hold
+        return LocalDateTime.now(clock).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+    }
+
+    private static String clean(String text) {
+        return text == null || text.isBlank() ? null : text.trim();
+    }
 
     private User findStudent(String username) {
         return users.findByUsername(username).orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
     }
 
-    /** Request id -> 1-based place on the waiting list, for pending requests only. */
-    private Map<Long, Integer> queuePositions() {
-        List<Long> pending = requests.findAllByOrderByCreatedAtAsc().stream()
-                .filter(r -> r.getStatus() == RequestStatus.PENDING).map(RoomRequest::getId).collect(Collectors.toList());
-        return pending.stream().collect(Collectors.toMap(Function.identity(), id -> pending.indexOf(id) + 1));
+    private List<RoomRequest> inOrder(List<Long> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, RoomRequest> byId = requests.findByIdIn(ids).stream().collect(Collectors.toMap(RoomRequest::getId, r -> r));
+        return ids.stream().map(byId::get).collect(Collectors.toList());
+    }
+
+    /** Waiting-list places come from one query for the ids of the pending requests, and only when this page has a pending one. */
+    private List<RequestResponse> respond(List<RoomRequest> rows) {
+        Map<Long, Integer> places = new HashMap<>();
+        if (rows.stream().anyMatch(r -> r.getStatus() == RequestStatus.PENDING)) {
+            List<Long> pending = requests.pendingIds();
+            for (int i = 0; i < pending.size(); i++) {
+                places.put(pending.get(i), i + 1);
+            }
+        }
+        return rows.stream().map(r -> RequestResponse.from(r, places.get(r.getId()))).collect(Collectors.toList());
     }
 }

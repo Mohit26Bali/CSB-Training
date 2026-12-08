@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.hackathon.hostel.dto.AllocationResponse;
+import com.hackathon.hostel.dto.ReasonBody;
 import com.hackathon.hostel.dto.RequestResponse;
 import com.hackathon.hostel.dto.RoomAskBody;
 import com.hackathon.hostel.dto.RoomResponse;
@@ -39,8 +40,9 @@ public class RoomController {
     }
 
     @GetMapping("/rooms")
-    public List<RoomResponse> available(@RequestParam(required = false) String type) {
-        return rooms.available(type);
+    public List<RoomResponse> available(@RequestParam(required = false) String type, @RequestParam(required = false) Integer page,
+                                        @RequestParam(required = false) Integer size) {
+        return rooms.available(type, page, size);
     }
 
     @GetMapping("/rooms/types")
@@ -54,13 +56,20 @@ public class RoomController {
     }
 
     @GetMapping("/requests/my")
-    public List<RequestResponse> mine(Authentication authentication) {
-        return hostel.myRequests(authentication.getName());
+    public List<RequestResponse> mine(@RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
+                                      Authentication authentication) {
+        return hostel.myRequests(authentication.getName(), page, size);
     }
 
     @DeleteMapping("/requests/{id}")
     public RequestResponse cancel(@PathVariable Long id, Authentication authentication) {
         return hostel.cancel(authentication.getName(), id);
+    }
+
+    /** Same as DELETE, and it can carry a reason. */
+    @PostMapping("/requests/{id}/cancel")
+    public RequestResponse cancelWithReason(@PathVariable Long id, @Valid @RequestBody(required = false) ReasonBody body, Authentication authentication) {
+        return hostel.cancel(authentication.getName(), id, body == null ? null : body.reason());
     }
 
     @GetMapping("/allocation/my")

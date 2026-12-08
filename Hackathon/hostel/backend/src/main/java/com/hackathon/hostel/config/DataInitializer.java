@@ -138,7 +138,7 @@ public class DataInitializer implements CommandLineRunner {
             } else if (CANCELLED.contains(name)) {
                 RoomRequest r = new RoomRequest(student, null, "Changed my mind, staying with family.");
                 r.setCreatedAt(now.minusDays(9));
-                r.cancel();
+                r.cancel(student.getUsername(), null, r.getCreatedAt().plusDays(1));
                 toRequest.add(r);
             } else {
                 int index;

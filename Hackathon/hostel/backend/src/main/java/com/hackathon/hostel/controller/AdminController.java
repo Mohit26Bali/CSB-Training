@@ -17,6 +17,8 @@ import org.springframework.web.bind.annotation.RestController;
 import com.hackathon.hostel.dto.AllocationResponse;
 import com.hackathon.hostel.dto.ApproveBody;
 import com.hackathon.hostel.dto.HostelDashboard;
+import com.hackathon.hostel.dto.MoveBody;
+import com.hackathon.hostel.dto.ReasonBody;
 import com.hackathon.hostel.dto.RejectBody;
 import com.hackathon.hostel.dto.RequestResponse;
 import com.hackathon.hostel.dto.RoomRequestBody;
@@ -40,8 +42,10 @@ public class AdminController {
     }
 
     @GetMapping("/rooms")
-    public List<RoomResponse> rooms(@RequestParam(required = false) String type) {
-        return rooms.listAll(type);
+    public List<RoomResponse> rooms(@RequestParam(required = false) String type, @RequestParam(required = false) String search,
+                                    @RequestParam(required = false) Boolean open, @RequestParam(required = false) Integer floor,
+                                    @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
+        return rooms.listAll(type, search, open, floor, page, size);
     }
 
     @PostMapping("/rooms")
@@ -55,8 +59,9 @@ public class AdminController {
     }
 
     @GetMapping("/requests")
-    public List<RequestResponse> requests(@RequestParam(required = false) RequestStatus status) {
-        return hostel.allRequests(status);
+    public List<RequestResponse> requests(@RequestParam(required = false) RequestStatus status, @RequestParam(required = false) String search,
+                                          @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
+        return hostel.allRequests(status, search, page, size);
     }
 
     @PutMapping("/requests/{id}/approve")
@@ -70,13 +75,20 @@ public class AdminController {
     }
 
     @GetMapping("/allocations")
-    public List<AllocationResponse> allocations(@RequestParam(defaultValue = "true") boolean activeOnly) {
-        return hostel.allocations(activeOnly);
+    public List<AllocationResponse> allocations(@RequestParam(defaultValue = "true") boolean activeOnly, @RequestParam(required = false) String search,
+                                                @RequestParam(required = false) Long roomId, @RequestParam(required = false) Integer page,
+                                                @RequestParam(required = false) Integer size) {
+        return hostel.allocations(activeOnly, search, roomId, page, size);
     }
 
     @PutMapping("/allocations/{id}/vacate")
-    public AllocationResponse vacate(@PathVariable Long id) {
-        return hostel.vacate(id);
+    public AllocationResponse vacate(@PathVariable Long id, @Valid @RequestBody(required = false) ReasonBody body, Authentication authentication) {
+        return hostel.vacate(id, authentication.getName(), body == null ? null : body.reason());
+    }
+
+    @PutMapping("/allocations/{id}/move")
+    public AllocationResponse move(@PathVariable Long id, @Valid @RequestBody MoveBody body, Authentication authentication) {
+        return hostel.move(id, body.roomId(), authentication.getName(), body.reason());
     }
 
     @GetMapping("/dashboard")

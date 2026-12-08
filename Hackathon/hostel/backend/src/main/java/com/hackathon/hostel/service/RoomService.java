@@ -1,5 +1,6 @@
 package com.hackathon.hostel.service;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -34,25 +35,33 @@ public class RoomService {
     /** Rooms that are active and still have a free bed, optionally of one type. For students. */
     @Transactional(readOnly = true)
     public List<RoomResponse> available(String type) {
+        return available(type, null, null);
+    }
+
+    /** page (from 0) and size (1 to 100) are optional; without them every room is returned. */
+    @Transactional(readOnly = true)
+    public List<RoomResponse> available(String type, Integer page, Integer size) {
         RoomType wanted = type == null || type.isBlank() ? null : parseType(type);
-        Map<Long, List<String>> occupants = occupants();
-        return rooms.findAllByOrderByFloorAscNumberAsc().stream()
-                .filter(Room::isActive)
-                .filter(r -> wanted == null || r.getType() == wanted)
-                .map(r -> RoomResponse.from(r, occupants.getOrDefault(r.getId(), List.of()).size(), List.of())) // students only see how many beds are taken
-                .filter(r -> r.bedsLeft() > 0)
-                .collect(Collectors.toList());
+        List<Room> found = inOrder(rooms.freeRoomIds(wanted, Paging.of(page, size)));
+        Map<Long, Long> taken = residentCounts();
+        // students only see how many beds are taken, never who lives there
+        return found.stream().map(r -> RoomResponse.from(r, taken.getOrDefault(r.getId(), 0L).intValue(), List.of())).collect(Collectors.toList());
     }
 
     @PreAuthorize("hasRole('HOSTEL_ADMIN')")
     @Transactional(readOnly = true)
     public List<RoomResponse> listAll(String type) {
+        return listAll(type, null, null, null, null, null);
+    }
+
+    /** Every room with who lives in it. open: only open (true) or closed (false) rooms; search matches the room number. */
+    @PreAuthorize("hasRole('HOSTEL_ADMIN')")
+    @Transactional(readOnly = true)
+    public List<RoomResponse> listAll(String type, String search, Boolean open, Integer floor, Integer page, Integer size) {
         RoomType wanted = type == null || type.isBlank() ? null : parseType(type);
-        Map<Long, List<String>> occupants = occupants();
-        return rooms.findAllByOrderByFloorAscNumberAsc().stream()
-                .filter(r -> wanted == null || r.getType() == wanted)
-                .map(r -> RoomResponse.from(r, occupants.getOrDefault(r.getId(), List.of())))
-                .collect(Collectors.toList());
+        List<Room> found = inOrder(rooms.roomIds(wanted, open, floor, Paging.like(search), Paging.of(page, size)));
+        Map<Long, List<String>> occupants = occupantsIn(found.stream().map(Room::getId).toList());
+        return found.stream().map(r -> RoomResponse.from(r, occupants.getOrDefault(r.getId(), List.of()))).collect(Collectors.toList());
     }
 
     @PreAuthorize("hasRole('HOSTEL_ADMIN')")
@@ -70,6 +79,10 @@ public class RoomService {
         }
     }
 
+    /**
+     * A room that students live in cannot be closed or change type until they have left or been moved, and its capacity cannot go below
+     * the number of residents. Leaving "active" out keeps the room as it is.
+     */
     @PreAuthorize("hasRole('HOSTEL_ADMIN')")
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RoomResponse update(Long id, RoomRequestBody body) {
@@ -78,19 +91,53 @@ public class RoomService {
         if (!room.getNumber().equals(number) && rooms.existsByNumber(number)) {
             throw duplicate(number);
         }
-        List<String> occupants = allocations.findByVacatedAtIsNull().stream()
-                .filter(a -> a.getRoom().getId().equals(id)).map(a -> a.getStudent().getFullname()).collect(Collectors.toList());
+        List<String> occupants = occupantsIn(List.of(id)).getOrDefault(id, List.of());
+        RoomType type = parseType(body.type());
+        boolean active = body.active() == null ? room.isActive() : body.active();
         if (body.capacity() < occupants.size()) {
             throw new FieldValidationException("capacity", occupants.size() + " students live here, so the capacity cannot be below " + occupants.size());
         }
-        room.update(number, body.floor(), parseType(body.type()), body.capacity(), body.active() == null || body.active());
+        if (!occupants.isEmpty() && type != room.getType()) {
+            throw new FieldValidationException("type", names(occupants) + " live here, so the type cannot change. Move them or mark them as left first.");
+        }
+        if (!occupants.isEmpty() && room.isActive() && !active) {
+            throw new FieldValidationException("active", names(occupants) + " live here, so the room cannot be closed. Move them or mark them as left first.");
+        }
+        room.update(number, body.floor(), type, body.capacity(), active);
         return RoomResponse.from(room, occupants);
     }
 
-    /** Names of the students living in each room, by room id. */
-    Map<Long, List<String>> occupants() {
-        return allocations.findByVacatedAtIsNull().stream().collect(Collectors.groupingBy(
+    /** Names of the students living in each of these rooms, by room id. */
+    Map<Long, List<String>> occupantsIn(Collection<Long> roomIds) {
+        if (roomIds.isEmpty()) {
+            return Map.of();
+        }
+        return allocations.findActiveInRooms(roomIds).stream().collect(Collectors.groupingBy(
                 a -> a.getRoom().getId(), Collectors.mapping(a -> a.getStudent().getFullname(), Collectors.toList())));
+    }
+
+    /** Residents per room id, for rooms with at least one. */
+    Map<Long, Long> residentCounts() {
+        return allocations.residentCounts().stream().collect(Collectors.toMap(r -> (Long) r[0], r -> (Long) r[1]));
+    }
+
+    private List<Room> inOrder(List<Long> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Room> byId = rooms.findByIdIn(ids).stream().collect(Collectors.toMap(Room::getId, r -> r));
+        return ids.stream().map(byId::get).collect(Collectors.toList());
+    }
+
+    /** "Aarav and Diya", "Aarav, Diya and 2 others". */
+    static String names(List<String> people) {
+        if (people.size() == 1) {
+            return people.get(0);
+        }
+        if (people.size() == 2) {
+            return people.get(0) + " and " + people.get(1);
+        }
+        return people.get(0) + ", " + people.get(1) + " and " + (people.size() - 2) + (people.size() == 3 ? " other" : " others");
     }
 
     static RoomType parseType(String value) {
