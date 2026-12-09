@@ -131,6 +131,17 @@ cd backend
 ./mvnw test        # 86 tests on in-memory H2 (no MySQL needed): the rules, history, resident controls, duplicates, targets, paging and search, security of every endpoint, the demo data, and parallel updates
 ```
 
+Front end:
+
+```bash
+cd frontend
+npm test           # 15 unit tests (formatting, filters, the trade-mismatch rule, queue tabs)
+npm run build      # type-check and production build
+npm run e2e        # 42 browser tests in Edge/Chrome: both roles' workflows, 4 screen sizes, axe WCAG 2.2 AA in light and dark, 44 px targets, keyboard
+```
+
+`npm run e2e` starts its own backend on port 8110 (in-memory H2 with the demo data, no MySQL and no real credentials) and Vite on 5110, so both ports must be free. It uses the Edge or Chrome already installed (`PW_CHANNEL`, default `msedge`). `SHOTS=1 npx playwright test screenshots` refreshes `docs/review/evidence/after-*.png`.
+
 API walkthrough with the Postman CLI (backend must be running; the run is repeatable):
 
 ```bash
@@ -145,10 +156,11 @@ Environment variables override the defaults in `application.properties`:
 `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET` (32+ characters) are required: the app names any that is missing and stops. The `dev`
 profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data), `APP_TIMEZONE` (default `Asia/Kolkata`: every time, ageing and due date follows it, not the server's). Targets and the reopen window are `app.targets.*-hours` and `app.reopen-days` in `application.properties`. Every response carries an `X-Request-Id`, and the same id is on every log line.
 
-## Images
+## Look and feel
 
-The login-page photos in `frontend/public/hero` come from [Pexels](https://www.pexels.com) (free licence)
-and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `PEXELS_API_KEY`).
+No stock photos. The sign-in page draws the five steps of a request (reported, assigned, started, resolved, closed) and the rest is type and colour: an olive and brass palette in light and dark mode, Bricolage Grotesque for headings and Public Sans for text, both self-hosted (no request to Google Fonts). Controls are at least 44 px tall, dialogs trap focus and return it to the control that opened them, and the manager queue is a table on wide screens and cards, with the filters folded away, on a phone. The demo passwords are only compiled into development builds (`import.meta.env.DEV`), never into `npm run build`.
+
+(`images.json`, `images-look.json` and `../tools/fetch_images.py` are left from the earlier photo version; nothing uses them now.)
 
 ## Known limitations
 

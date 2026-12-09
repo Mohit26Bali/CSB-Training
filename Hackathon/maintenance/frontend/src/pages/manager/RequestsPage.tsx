@@ -1,256 +1,336 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
-import { ApiError, errorMessage } from '../../api/client'
+import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { errorMessage } from '../../api/client'
 import { managerApi, requestApi } from '../../api/endpoints'
-import type { Aging, MaintenanceRequest, PriorityName, RequestStatus } from '../../api/types'
-import { AgingChip, PriorityChip } from '../../components/Chips'
-import { useToast } from '../../components/Toast'
-import { Button, EmptyState, ErrorState, formatDate, LoadingState, Modal, PageHeader, SelectField, StatusBadge, statusLabel, TextAreaField } from '../../components/ui'
-import { useDebounced } from '../../hooks'
+import type { Aging, MaintenanceRequest, PriorityName, QueueFilter } from '../../api/types'
+import { AssignDialog, RemarkDialog, ResolveDialog } from '../../components/Dialogs'
+import { Confirm, Pager, SearchBox } from '../../components/parts'
+import { RequestPanel } from '../../components/RequestPanel'
+import { Button, Chip, EmptyState, ErrorState, LoadingState, PageHeader, PriorityBadge, SelectField, StatusBadge } from '../../components/ui'
+import {
+  ageChip,
+  categoryLabel,
+  cleanFilter,
+  dueChip,
+  priorityLabel,
+  QUEUE_TABS,
+  rowAction,
+  rowActionLabel,
+  tabFilter,
+  type QueueTab,
+  type RowAction,
+} from '../../format'
+import { useDebounced, useMediaQuery } from '../../hooks'
 
-type Tab = 'ACTIVE' | 'ALL' | RequestStatus
-const tabs: Tab[] = ['ACTIVE', 'OPEN', 'ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'CLOSED', 'ALL']
+const PAGE = 20
+const SORTS: { value: NonNullable<QueueFilter['sort']>; label: string }[] = [
+  { value: 'urgency', label: 'Most urgent first' },
+  { value: 'overdue', label: 'Most overdue first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'newest', label: 'Newest first' },
+]
+
+type Dialog = { kind: RowAction; request: MaintenanceRequest } | null
+
+/** The word on a row's main button, with what it is about so a screen reader hears it in the list. */
+function RowButton({ request, onAct }: { request: MaintenanceRequest; onAct: (kind: RowAction, r: MaintenanceRequest) => void }) {
+  const action = rowAction(request.status)
+  if (!action) return null
+  return (
+    <Button compact onClick={() => onAct(action, request)} aria-label={`${rowActionLabel[action]} ${request.number}, ${request.location}`}>
+      {rowActionLabel[action]}
+    </Button>
+  )
+}
+
+function Facts({ r }: { r: MaintenanceRequest }) {
+  const due = dueChip(r)
+  const age = ageChip(r)
+  return (
+    <span className="flex flex-col gap-0.5">
+      {due && <Chip {...due} />}
+      {age && <Chip {...age} />}
+      {!due && !age && <span className="text-sm text-muted">—</span>}
+    </span>
+  )
+}
 
 export function RequestsPage() {
-  const [tab, setTab] = useState<Tab>('ACTIVE')
-  const [priority, setPriority] = useState('')
-  const [category, setCategory] = useState('')
-  const [aging, setAging] = useState('')
+  // the dashboard links here with a tab, an age or "overdue" already chosen, so the first values come from the address
+  const [params] = useSearchParams()
+  const [tab, setTab] = useState<QueueTab>((params.get('tab') as QueueTab | null) ?? 'attention')
   const [search, setSearch] = useState('')
-  const [assigning, setAssigning] = useState<MaintenanceRequest | null>(null)
-  const [moving, setMoving] = useState<{ request: MaintenanceRequest; to: RequestStatus } | null>(null)
-  const debouncedSearch = useDebounced(search)
-  const meta = useQuery({ queryKey: ['meta'], queryFn: requestApi.meta })
+  const [category, setCategory] = useState('')
+  const [priority, setPriority] = useState<PriorityName | ''>((params.get('priority') as PriorityName | null) ?? '')
+  const [technicianId, setTechnicianId] = useState('')
+  const [aging, setAging] = useState<Aging | ''>((params.get('aging') as Aging | null) ?? '')
+  const [overdue, setOverdue] = useState(params.get('overdue') === 'true')
+  const [sort, setSort] = useState<NonNullable<QueueFilter['sort']>>('urgency')
+  const [page, setPage] = useState(0)
+  const [dialog, setDialog] = useState<Dialog>(null)
+  const [openId, setOpenId] = useState<number | null>(null)
+  const wide = useMediaQuery('(min-width: 1280px)')
+  const roomy = useMediaQuery('(min-width: 640px)')
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const pageSize = roomy ? PAGE : 10
+  const term = useDebounced(search.trim())
 
-  const list = useQuery({
-    queryKey: ['manager', 'requests', tab, priority, category, aging, debouncedSearch],
-    queryFn: () =>
-      managerApi.queue({
-        status: tab === 'ACTIVE' || tab === 'ALL' ? undefined : tab,
-        priority: (priority || undefined) as PriorityName | undefined,
-        category: category || undefined,
-        aging: (aging || undefined) as Aging | undefined,
-        search: debouncedSearch || undefined,
-      }),
-    placeholderData: (previous) => previous,
+  const filter = cleanFilter({
+    ...tabFilter(tab),
+    priority: priority || undefined,
+    category,
+    technicianId: technicianId ? Number(technicianId) : undefined,
+    aging: aging || undefined,
+    overdue,
+    search: term,
+    sort,
+    page,
+    size: pageSize,
   })
-  const rows = (list.data ?? []).filter((r) => tab !== 'ACTIVE' || r.aging !== null)
-  const filtered = priority !== '' || category !== '' || aging !== '' || search !== ''
+  const queue = useQuery({
+    queryKey: ['queue', filter],
+    queryFn: () => managerApi.queue(filter),
+    placeholderData: (previous) => previous,
+    refetchInterval: 30_000,
+  })
+  const counts = useQuery({
+    queryKey: ['counts'],
+    queryFn: managerApi.counts,
+    refetchInterval: 30_000,
+  })
+  const technicians = useQuery({
+    queryKey: ['technicians'],
+    queryFn: managerApi.technicians,
+  })
+  const meta = useQuery({
+    queryKey: ['meta'],
+    queryFn: requestApi.meta,
+    staleTime: Infinity,
+  })
+
+  const reset = (fn: () => void) => {
+    fn()
+    setPage(0)
+  }
+  const countFor = (id: QueueTab): number | undefined => {
+    const c = counts.data
+    if (!c) return undefined
+    if (id === 'attention') return c.needsAttention
+    if (id === 'all') return Object.values(c.byStatus).reduce((a, b) => a + b, 0)
+    return c.byStatus[id]
+  }
+  const filtered = category !== '' || priority !== '' || technicianId !== '' || aging !== '' || overdue || term !== ''
+  const act = (kind: RowAction, request: MaintenanceRequest) => setDialog({ kind, request })
 
   return (
     <>
-      <PageHeader title="Requests" subtitle="Emergencies first, then the longest waiting." />
-      <div role="tablist" aria-label="Filter by status" className="mb-3 flex gap-1 overflow-x-auto">
-        {tabs.map((t) => (
-          <button
-            key={t}
-            role="tab"
-            aria-selected={tab === t}
-            onClick={() => setTab(t)}
-            className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${tab === t ? 'bg-brand-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
-          >
-            {t === 'ALL' ? 'Everything' : t === 'ACTIVE' ? 'Needs attention' : statusLabel(t)}
-          </button>
-        ))}
-      </div>
-      <div className="mb-5 flex flex-wrap gap-3">
-        <input type="search" aria-label="Search requests" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search place, problem, MR-3042 or resident" className="min-w-56 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
-        <select aria-label="Filter by category" value={category} onChange={(e) => setCategory(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
-          <option value="">Any category</option>
-          {(meta.data?.categories ?? []).map((c) => (
-            <option key={c} value={c}>
-              {statusLabel(c)}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Filter by priority" value={priority} onChange={(e) => setPriority(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
-          <option value="">Any priority</option>
-          {(meta.data?.priorities ?? []).map((p) => (
-            <option key={p} value={p}>
-              {statusLabel(p)}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Filter by age" value={aging} onChange={(e) => setAging(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
-          <option value="">Any age</option>
-          <option value="FRESH">Fresh</option>
-          <option value="AGING">Ageing</option>
-          <option value="STALE">Stale</option>
-        </select>
-        {filtered && (
-          <Button
-            variant="ghost"
-            onClick={() => {
-              setPriority('')
-              setCategory('')
-              setAging('')
-              setSearch('')
-            }}
-          >
-            Clear filters
-          </Button>
-        )}
+      <PageHeader title="Requests" subtitle="Emergencies and anything overdue come first, then the longest waiting." />
+
+      <div role="group" aria-label="Show" className="mb-4 flex max-w-full overflow-x-auto border-b border-line">
+        {QUEUE_TABS.map((t) => {
+          const n = countFor(t.id)
+          return (
+            <button key={t.id} type="button" className="tab" aria-pressed={tab === t.id} onClick={() => reset(() => setTab(t.id))}>
+              {t.label}
+              {n !== undefined && <span className="ml-1 text-muted"> ({n})</span>}
+            </button>
+          )
+        })}
       </div>
 
-      {list.isPending ? (
-        <LoadingState />
-      ) : list.isError ? (
-        <ErrorState message={errorMessage(list.error)} onRetry={() => list.refetch()} />
-      ) : rows.length === 0 ? (
-        <EmptyState title={filtered ? 'No requests match your filters' : 'Nothing here. All caught up.'} />
-      ) : (
-        <ul className="space-y-3">
-          {rows.map((r) => (
-            <li key={r.id} className={`rounded-xl border bg-white p-4 shadow-sm ${r.aging === 'STALE' ? 'border-rose-300' : r.aging === 'AGING' ? 'border-amber-300' : 'border-slate-200'}`}>
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-500">{r.number}</span>
+      <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+        <div className="sm:col-span-2 lg:col-span-2">
+          <SearchBox label="Search" value={search} placeholder="Place, problem, resident or MR-3042" onChange={(v) => reset(() => setSearch(v))} />
+        </div>
+        <div className="sm:hidden">
+          <Button variant="secondary" onClick={() => setFiltersOpen((o) => !o)} aria-expanded={filtersOpen} aria-controls="queue-filters">
+            {filtersOpen ? 'Hide filters' : 'Filters and sorting'}
+          </Button>
+        </div>
+        <div id="queue-filters" className={`${filtersOpen ? 'grid gap-3' : 'hidden'} sm:contents`}>
+          <SelectField label="Kind" value={category} onChange={(e) => reset(() => setCategory(e.target.value))}>
+            <option value="">Any kind</option>
+            {meta.data?.categories.map((c) => (
+              <option key={c} value={c}>
+                {categoryLabel(c)}
+              </option>
+            ))}
+          </SelectField>
+          <SelectField label="Priority" value={priority} onChange={(e) => reset(() => setPriority(e.target.value as PriorityName | ''))}>
+            <option value="">Any priority</option>
+            {meta.data?.priorities.map((p) => (
+              <option key={p} value={p}>
+                {priorityLabel(p)}
+              </option>
+            ))}
+          </SelectField>
+          <SelectField label="Technician" value={technicianId} onChange={(e) => reset(() => setTechnicianId(e.target.value))}>
+            <option value="">Anyone</option>
+            {technicians.data?.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </SelectField>
+          <SelectField label="Sort by" value={sort} onChange={(e) => reset(() => setSort(e.target.value as NonNullable<QueueFilter['sort']>))}>
+            {SORTS.map((s) => (
+              <option key={s.value} value={s.value}>
+                {s.label}
+              </option>
+            ))}
+          </SelectField>
+          <SelectField label="Waiting" value={aging} onChange={(e) => reset(() => setAging(e.target.value as Aging | ''))}>
+            <option value="">Any time</option>
+            <option value="FRESH">Under 2 days</option>
+            <option value="AGING">2 to 4 days</option>
+            <option value="STALE">5 days or more</option>
+          </SelectField>
+          <div className="flex items-end">
+            <Confirm checked={overdue} onChange={(v) => reset(() => setOverdue(v))}>
+              Overdue only
+            </Confirm>
+          </div>
+        </div>
+      </div>
+
+      {queue.isLoading && <LoadingState label="Loading requests…" />}
+      {queue.isError && <ErrorState message={errorMessage(queue.error)} onRetry={() => void queue.refetch()} />}
+      {queue.data && queue.data.length === 0 && (
+        <EmptyState
+          title={filtered ? 'No requests match' : 'Nothing here'}
+          hint={filtered ? 'Try fewer filters.' : tab === 'attention' ? 'Every request has been dealt with.' : 'No requests in this list.'}
+          action={
+            filtered ? (
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  reset(() => {
+                    setSearch('')
+                    setCategory('')
+                    setPriority('')
+                    setTechnicianId('')
+                    setAging('')
+                    setOverdue(false)
+                  })
+                }
+              >
+                Clear the filters
+              </Button>
+            ) : undefined
+          }
+        />
+      )}
+
+      {queue.data && queue.data.length > 0 && wide && (
+        <div className="card overflow-x-auto">
+          <table className="w-full min-w-[56rem] border-collapse text-left">
+            <caption className="sr-only">Maintenance requests</caption>
+            <thead>
+              <tr className="border-b border-line text-sm text-muted">
+                <th scope="col" className="px-4 py-3 font-semibold">
+                  Request
+                </th>
+                <th scope="col" className="px-3 py-3 font-semibold">
+                  Priority
+                </th>
+                <th scope="col" className="px-3 py-3 font-semibold">
+                  Status
+                </th>
+                <th scope="col" className="px-3 py-3 font-semibold">
+                  Target and wait
+                </th>
+                <th scope="col" className="px-3 py-3 font-semibold">
+                  Technician
+                </th>
+                <th scope="col" className="px-4 py-3 font-semibold">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {queue.data.map((r) => (
+                <tr key={r.id} className={`border-b border-line last:border-b-0 ${r.overdue ? 'bg-bad-soft/40' : ''}`}>
+                  <td className="max-w-md px-4 py-3 align-top">
+                    <button
+                      type="button"
+                      className="link inline-flex min-h-11 items-center text-left font-semibold"
+                      onClick={() => setOpenId(r.id)}
+                      aria-label={`Open ${r.number}, ${r.location}`}
+                    >
+                      {r.number}
+                    </button>
+                    <span className="text-muted"> · {categoryLabel(r.category)} · </span>
+                    <span className="font-medium">{r.location}</span>
+                    <p className="line-clamp-2 text-sm text-muted">{r.description}</p>
+                    <p className="text-sm text-muted">
+                      {r.residentName}
+                      {r.reports > 1 && ` · ${r.reports} reports`}
+                      {r.reopenCount > 0 && ` · sent back ${r.reopenCount}×`}
+                    </p>
+                  </td>
+                  <td className="px-3 py-3 align-top">
+                    <PriorityBadge priority={r.priority} />
+                  </td>
+                  <td className="px-3 py-3 align-top">
                     <StatusBadge status={r.status} />
-                    <PriorityChip priority={r.priority} />
-                    <AgingChip aging={r.aging} days={r.ageDays} />
-                  </div>
-                  <h2 className="mt-1 font-semibold text-slate-900">
-                    {statusLabel(r.category)} · {r.location}
-                  </h2>
-                  <p className="text-sm text-slate-700">{r.description}</p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    {r.residentName} · reported {formatDate(r.createdAt)}
-                    {r.technicianName && ` · with ${r.technicianName}`}
+                  </td>
+                  <td className="px-3 py-3 align-top">
+                    <Facts r={r} />
+                  </td>
+                  <td className="px-3 py-3 align-top text-sm">{r.technicianName ?? <span className="text-muted">Not assigned</span>}</td>
+                  <td className="px-4 py-3 text-right align-top">
+                    <RowButton request={r} onAct={act} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {queue.data && queue.data.length > 0 && !wide && (
+        <ul className="space-y-3">
+          {queue.data.map((r) => (
+            <li key={r.id}>
+              <article className={`card space-y-2 p-4 ${r.overdue ? 'border-bad' : ''}`} aria-label={`${r.number}, ${r.location}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm text-muted">
+                    <button
+                      type="button"
+                      className="link inline-flex min-h-11 items-center font-semibold"
+                      onClick={() => setOpenId(r.id)}
+                      aria-label={`Open ${r.number}, ${r.location}`}
+                    >
+                      {r.number}
+                    </button>{' '}
+                    · {categoryLabel(r.category)}
                   </p>
-                  {r.resolutionNotes && <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">{r.resolutionNotes}</p>}
+                  <span className="flex gap-2">
+                    <StatusBadge status={r.status} />
+                    <PriorityBadge priority={r.priority} />
+                  </span>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {(r.status === 'OPEN' || r.status === 'ASSIGNED' || r.status === 'IN_PROGRESS') && (
-                    <Button small variant={r.status === 'OPEN' ? 'primary' : 'secondary'} onClick={() => setAssigning(r)}>
-                      {r.technicianId ? 'Reassign' : 'Assign'}
-                    </Button>
-                  )}
-                  {r.allowedNext
-                    .filter((s) => s !== 'ASSIGNED')
-                    .map((s) => (
-                      <Button key={s} small variant={s === 'IN_PROGRESS' && r.status === 'RESOLVED' ? 'secondary' : 'primary'} onClick={() => setMoving({ request: r, to: s })}>
-                        {r.status === 'RESOLVED' && s === 'IN_PROGRESS' ? 'Redo work' : s === 'IN_PROGRESS' ? 'Start work' : s === 'RESOLVED' ? 'Resolve' : 'Close'}
-                      </Button>
-                    ))}
+                <h2 className="font-display text-lg font-semibold">{r.location}</h2>
+                <p className="line-clamp-2 text-muted">{r.description}</p>
+                <Facts r={r} />
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-sm text-muted">{r.technicianName ? `With ${r.technicianName}` : 'Not assigned'}</span>
+                  <RowButton request={r} onAct={act} />
                 </div>
-              </div>
+              </article>
             </li>
           ))}
         </ul>
       )}
 
-      {assigning && <AssignModal request={assigning} onClose={() => setAssigning(null)} />}
-      {moving && <StatusModal request={moving.request} to={moving.to} onClose={() => setMoving(null)} />}
+      {queue.data && <Pager page={page} onPage={setPage} count={queue.data.length} size={pageSize} />}
+
+      {dialog?.kind === 'assign' && <AssignDialog request={dialog.request} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'start' && <RemarkDialog request={dialog.request} kind="START" onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'resolve' && <ResolveDialog request={dialog.request} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'close' && <RemarkDialog request={dialog.request} kind="CLOSE" onClose={() => setDialog(null)} />}
+      {openId !== null && <RequestPanel id={openId} mode="manager" onClose={() => setOpenId(null)} />}
     </>
-  )
-}
-
-function AssignModal({ request, onClose }: { request: MaintenanceRequest; onClose: () => void }) {
-  const toast = useToast()
-  const queryClient = useQueryClient()
-  const technicians = useQuery({ queryKey: ['manager', 'technicians'], queryFn: managerApi.technicians })
-  // technicians of the right trade first, then the least busy
-  const available = (technicians.data ?? [])
-    .filter((t) => t.active)
-    .sort((a, b) => Number(b.trade === request.category) - Number(a.trade === request.category) || a.activeJobs - b.activeJobs)
-  const [technicianId, setTechnicianId] = useState(request.technicianId ? String(request.technicianId) : '')
-  const [error, setError] = useState<string | null>(null)
-
-  const assign = useMutation({
-    mutationFn: () => managerApi.assign(request.id, Number(technicianId)),
-    onSuccess: (r) => {
-      toast.success(`${r.number} assigned to ${r.technicianName}`)
-      queryClient.invalidateQueries()
-      onClose()
-    },
-    onError: (err) => {
-      setError(err instanceof ApiError ? (err.fieldErrors.technicianId ?? err.message) : errorMessage(err))
-      queryClient.invalidateQueries()
-    },
-  })
-
-  function submit(e: FormEvent) {
-    e.preventDefault()
-    setError(null)
-    assign.mutate()
-  }
-
-  return (
-    <Modal title={`${request.number}: assign a technician`} onClose={onClose}>
-      <form onSubmit={submit} noValidate className="space-y-4">
-        <p className="text-sm text-slate-600">
-          {statusLabel(request.category)} at {request.location}. Matching trades are listed first.
-        </p>
-        <SelectField label="Technician" value={technicianId} onChange={(e) => setTechnicianId(e.target.value)} error={error ?? undefined}>
-          <option value="">{technicians.isPending ? 'Loading…' : 'Choose…'}</option>
-          {available.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name} · {statusLabel(t.trade).toLowerCase()} · {t.activeJobs} active job{t.activeJobs === 1 ? '' : 's'}
-            </option>
-          ))}
-        </SelectField>
-        <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose} disabled={assign.isPending}>
-            Cancel
-          </Button>
-          <Button type="submit" loading={assign.isPending} disabled={!technicianId}>
-            Assign
-          </Button>
-        </div>
-      </form>
-    </Modal>
-  )
-}
-
-function StatusModal({ request, to, onClose }: { request: MaintenanceRequest; to: RequestStatus; onClose: () => void }) {
-  const toast = useToast()
-  const queryClient = useQueryClient()
-  const [notes, setNotes] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const resolving = to === 'RESOLVED'
-
-  const move = useMutation({
-    mutationFn: () => managerApi.setStatus(request.id, to, notes),
-    onSuccess: (r) => {
-      toast.success(`${r.number} is now ${statusLabel(r.status).toLowerCase()}`)
-      queryClient.invalidateQueries()
-      onClose()
-    },
-    onError: (err) => {
-      setError(err instanceof ApiError ? (err.fieldErrors.notes ?? err.message) : errorMessage(err))
-      queryClient.invalidateQueries() // someone else may have just changed it
-    },
-  })
-
-  function submit(e: FormEvent) {
-    e.preventDefault()
-    setError(null)
-    move.mutate()
-  }
-
-  return (
-    <Modal title={`${request.number}: ${statusLabel(to).toLowerCase()}`} onClose={onClose}>
-      <form onSubmit={submit} noValidate className="space-y-4">
-        {to === 'CLOSED' && <p className="text-sm text-slate-600">Closed requests cannot be changed.</p>}
-        {resolving || to === 'IN_PROGRESS' ? (
-          <TextAreaField label={resolving ? 'What was done? (the resident will read this)' : 'Remark (optional)'} rows={4} maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} error={error ?? undefined} />
-        ) : (
-          error && (
-            <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
-              {error}
-            </p>
-          )
-        )}
-        <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose} disabled={move.isPending}>
-            Cancel
-          </Button>
-          <Button type="submit" loading={move.isPending}>
-            Move to {statusLabel(to).toLowerCase()}
-          </Button>
-        </div>
-      </form>
-    </Modal>
   )
 }

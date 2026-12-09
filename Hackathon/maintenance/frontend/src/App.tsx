@@ -2,12 +2,12 @@ import { Link, Navigate, Route, Routes } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
 import { homePathFor, RequireRole } from './auth/RequireRole'
 import { Layout } from './components/Layout'
+import { LoginPage } from './pages/LoginPage'
 import { DashboardPage } from './pages/manager/DashboardPage'
 import { RequestsPage } from './pages/manager/RequestsPage'
 import { TechniciansPage } from './pages/manager/TechniciansPage'
-import { MyRequestsPage } from './pages/resident/MyRequestsPage'
-import { LoginPage } from './pages/LoginPage'
 import { RegisterPage } from './pages/RegisterPage'
+import { MyRequestsPage } from './pages/resident/MyRequestsPage'
 
 function Home() {
   const { user } = useAuth()
@@ -16,13 +16,13 @@ function Home() {
 
 function NotFound() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-2 px-4 text-center">
-      <p className="text-5xl font-semibold text-slate-300">404</p>
-      <p className="text-slate-600">That page doesn’t exist.</p>
-      <Link to="/" className="font-medium text-brand-700 hover:underline">
+    <main id="top" className="flex min-h-dvh flex-col items-center justify-center gap-2 px-4 text-center">
+      <p className="font-display text-5xl font-semibold text-muted">404</p>
+      <p className="text-muted">That page does not exist.</p>
+      <Link to="/" className="link">
         Go home
       </Link>
-    </div>
+    </main>
   )
 }
 

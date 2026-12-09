@@ -1,101 +1,155 @@
 import { useQuery } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import { managerApi } from '../../api/endpoints'
-import { ErrorState, LoadingState, PageHeader, statusLabel } from '../../components/ui'
+import { ErrorState, LoadingState, PageHeader } from '../../components/ui'
+import { categoryLabel, hoursText, plural, statusLabel } from '../../format'
 
-function Tile({ label, value, tone, to }: { label: string; value: string | number; tone?: string; to?: string }) {
+function Tile({ label, value, hint, to, tone }: { label: string; value: ReactNode; hint?: string; to?: string; tone?: 'bad' }) {
   const body = (
-    <div className="h-full rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
-      <p className={`mt-1 text-3xl font-semibold tabular-nums ${tone ?? 'text-slate-900'}`}>{value}</p>
-    </div>
+    <>
+      <p className="text-sm font-medium text-muted">{label}</p>
+      <p className={`font-display text-4xl font-semibold ${tone === 'bad' ? 'text-bad' : 'text-ink'}`}>{value}</p>
+      {hint && <p className="mt-1 text-sm text-muted">{hint}</p>}
+    </>
   )
   return to ? (
-    <Link to={to} className="block rounded-xl hover:ring-2 hover:ring-brand-100">
+    <Link to={to} className="card block p-5 transition-colors hover:bg-sunken">
       {body}
     </Link>
   ) : (
-    body
+    <div className="card p-5">{body}</div>
+  )
+}
+
+/** A row with a number, a bar and a link to the matching part of the queue. The bar is decoration: the number is always written. */
+function BarRow({ label, value, max, to, bad }: { label: string; value: number; max: number; to?: string; bad?: boolean }) {
+  const pct = max > 0 ? Math.round((value / max) * 100) : 0
+  const text = (
+    <span className="flex items-baseline justify-between gap-3">
+      <span>{label}</span>
+      <span className="font-semibold">{value}</span>
+    </span>
+  )
+  return (
+    <li className="py-1.5">
+      {to ? (
+        <Link to={to} className="block min-h-11 py-1 hover:bg-sunken">
+          {text}
+        </Link>
+      ) : (
+        <div className="py-1">{text}</div>
+      )}
+      <div aria-hidden="true" className={`bar ${bad ? 'bar-bad' : ''}`}>
+        <span style={{ width: `${pct}%` }} />
+      </div>
+    </li>
   )
 }
 
 export function DashboardPage() {
-  const dashboard = useQuery({ queryKey: ['manager', 'dashboard'], queryFn: managerApi.dashboard })
-  if (dashboard.isPending) return <LoadingState label="Loading dashboard…" />
-  if (dashboard.isError) return <ErrorState message={errorMessage(dashboard.error)} onRetry={() => dashboard.refetch()} />
+  const dashboard = useQuery({ queryKey: ['dashboard'], queryFn: managerApi.dashboard, refetchInterval: 30_000 })
+  if (dashboard.isLoading) return <LoadingState label="Loading the overview…" />
+  if (dashboard.isError || !dashboard.data) return <ErrorState message={errorMessage(dashboard.error)} onRetry={() => void dashboard.refetch()} />
   const d = dashboard.data
-  const pipeline = [
-    ['Open', d.open, 'bg-amber-500'],
-    ['Assigned', d.assigned, 'bg-sky-400'],
-    ['In progress', d.inProgress, 'bg-sky-600'],
-    ['Resolved', d.resolved, 'bg-emerald-500'],
-    ['Closed', d.closed, 'bg-slate-400'],
-  ] as const
-  const total = pipeline.reduce((s, p) => s + p[1], 0)
+  const attention = d.open + d.assigned + d.inProgress
+  const statuses = [
+    { id: 'OPEN', value: d.open },
+    { id: 'ASSIGNED', value: d.assigned },
+    { id: 'IN_PROGRESS', value: d.inProgress },
+    { id: 'RESOLVED', value: d.resolved },
+    { id: 'CLOSED', value: d.closed },
+    { id: 'CANCELLED', value: d.cancelled },
+  ]
+  const maxStatus = Math.max(1, ...statuses.map((s) => s.value))
+  const maxCategory = Math.max(1, ...d.byCategory.map((c) => c.total))
   const maxLoad = Math.max(1, ...d.technicianLoad.map((t) => t.activeJobs))
 
   return (
     <>
-      <PageHeader title="Dashboard" subtitle="Everything in the community at a glance." />
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Tile label="Emergencies" value={d.emergencies} tone="text-rose-600" to="/manager/requests" />
-        <Tile label="Stale (5+ days)" value={d.stale} tone="text-rose-600" to="/manager/requests" />
-        <Tile label="Ageing (2-4 days)" value={d.aging} tone="text-amber-600" to="/manager/requests" />
-        <Tile label="Average time to resolve" value={`${d.averageResolutionHours}h`} />
+      <PageHeader title="Overview" subtitle="Where requests stand, what is late, and who is busy." />
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Tile label="Need attention" value={attention} hint="Open, assigned and in progress" to="/manager/requests?tab=attention" />
+        <Tile label="Overdue" value={d.overdue} hint="Past their target time" to="/manager/requests?tab=attention&overdue=true" tone={d.overdue > 0 ? 'bad' : undefined} />
+        <Tile label="Emergencies" value={d.emergencies} hint="Still being dealt with" to="/manager/requests?tab=attention&priority=EMERGENCY" tone={d.emergencies > 0 ? 'bad' : undefined} />
+        <Tile label="Average time to resolve" value={d.averageResolutionHours > 0 ? hoursText(d.averageResolutionHours) : '—'} hint="Across everything resolved so far" />
       </div>
 
-      <section className="mt-8">
-        <h2 className="mb-3 text-lg font-semibold text-slate-900">Where requests are</h2>
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex h-4 overflow-hidden rounded-full bg-slate-100">
-            {pipeline.map(([label, n, color]) => (
-              <div key={label} className={color} style={{ width: `${total === 0 ? 0 : (100 * n) / total}%` }} title={`${label}: ${n}`} />
-            ))}
-          </div>
-          <ul className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-5">
-            {pipeline.map(([label, n, color]) => (
-              <li key={label} className="flex items-center gap-2">
-                <span className={`size-2.5 rounded-full ${color}`} />
-                <span className="text-slate-700">{label}</span>
-                <span className="ml-auto font-semibold tabular-nums text-slate-900">{n}</span>
-              </li>
+      <div className="mt-8 grid gap-8 lg:grid-cols-2">
+        <section aria-labelledby="where">
+          <h2 id="where" className="font-display text-xl font-semibold">
+            Where requests are
+          </h2>
+          <ul className="mt-2 divide-y divide-line">
+            {statuses.map((s) => (
+              <BarRow key={s.id} label={statusLabel(s.id)} value={s.value} max={maxStatus} to={`/manager/requests?tab=${s.id}`} />
             ))}
           </ul>
-        </div>
-      </section>
+        </section>
 
-      <div className="mt-8 grid gap-8 lg:grid-cols-2">
-        <section>
-          <h2 className="mb-3 text-lg font-semibold text-slate-900">By category</h2>
-          <ul className="grid grid-cols-2 gap-3">
+        <section aria-labelledby="waiting">
+          <h2 id="waiting" className="font-display text-xl font-semibold">
+            How long active requests have waited
+          </h2>
+          <ul className="mt-2 divide-y divide-line">
+            <BarRow label="Under 2 days" value={d.fresh} max={Math.max(1, d.fresh, d.aging, d.stale)} to="/manager/requests?tab=attention&aging=FRESH" />
+            <BarRow label="2 to 4 days" value={d.aging} max={Math.max(1, d.fresh, d.aging, d.stale)} to="/manager/requests?tab=attention&aging=AGING" />
+            <BarRow label="5 days or more" value={d.stale} max={Math.max(1, d.fresh, d.aging, d.stale)} to="/manager/requests?tab=attention&aging=STALE" bad />
+          </ul>
+        </section>
+
+        <section aria-labelledby="kinds">
+          <h2 id="kinds" className="font-display text-xl font-semibold">
+            By kind of problem
+          </h2>
+          <ul className="mt-2 divide-y divide-line">
             {d.byCategory.map((c) => (
-              <li key={c.category} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-                <p className="text-sm font-medium text-slate-900">{statusLabel(c.category)}</p>
-                <p className="mt-1 text-xs text-slate-500">
-                  <span className={`font-semibold ${c.active > 0 ? 'text-amber-700' : 'text-slate-500'}`}>{c.active} open</span> · {c.resolved} done · {c.total} in all
-                </p>
+              <li key={c.category} className="py-1.5">
+                <div className="flex items-baseline justify-between gap-3 py-1">
+                  <span>{categoryLabel(c.category)}</span>
+                  <span className="text-sm text-muted">
+                    <span className="font-semibold text-ink">{c.total}</span> in all · {c.active} active · {c.resolved} resolved
+                  </span>
+                </div>
+                <div aria-hidden="true" className="bar">
+                  <span style={{ width: `${Math.round((c.total / maxCategory) * 100)}%` }} />
+                </div>
               </li>
             ))}
           </ul>
         </section>
-        <section>
-          <h2 className="mb-3 text-lg font-semibold text-slate-900">Technician workload</h2>
-          <ul className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            {d.technicianLoad.filter((t) => t.active).map((t) => (
-              <li key={t.id} className="text-sm">
-                <div className="flex justify-between">
-                  <span className="text-slate-800">
-                    {t.name} <span className="text-xs text-slate-500">({statusLabel(t.trade).toLowerCase()})</span>
+
+        <section aria-labelledby="load">
+          <h2 id="load" className="font-display text-xl font-semibold">
+            Technician workload
+          </h2>
+          <ul className="mt-2 divide-y divide-line">
+            {d.technicianLoad.map((t) => (
+              <li key={t.id} className="py-1.5">
+                <div className="flex items-baseline justify-between gap-3 py-1">
+                  <span>
+                    {t.name}
+                    <span className="text-sm text-muted">
+                      {' '}
+                      · {categoryLabel(t.trade)}
+                      {!t.active && ' · unavailable'}
+                    </span>
                   </span>
-                  <span className="font-semibold tabular-nums text-slate-900">{t.activeJobs}</span>
+                  <span className="font-semibold">{plural(t.activeJobs, 'job')}</span>
                 </div>
-                <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100">
-                  <div className="h-full rounded-full bg-brand-600" style={{ width: `${(100 * t.activeJobs) / maxLoad}%` }} />
+                <div aria-hidden="true" className="bar">
+                  <span style={{ width: `${Math.round((t.activeJobs / maxLoad) * 100)}%` }} />
                 </div>
               </li>
             ))}
           </ul>
+          <p className="mt-3">
+            <Link to="/manager/technicians" className="link">
+              Manage technicians
+            </Link>
+          </p>
         </section>
       </div>
     </>
