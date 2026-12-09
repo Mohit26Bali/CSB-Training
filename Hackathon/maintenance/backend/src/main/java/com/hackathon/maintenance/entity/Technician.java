@@ -8,6 +8,8 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import org.hibernate.type.SqlTypes;
+import org.hibernate.annotations.JdbcTypeCode;
 
 /** A person (staff or vendor) a facility manager can assign work to. */
 @Entity
@@ -22,6 +24,7 @@ public class Technician {
     private String name;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 12)
     private Category trade;
 
@@ -42,6 +45,13 @@ public class Technician {
 
     public void setActive(boolean active) {
         this.active = active;
+    }
+
+    /** Edits the details; the trade and phone may change, and the name stays unique (checked by the service and the database). */
+    public void update(String name, Category trade, String phone) {
+        this.name = name;
+        this.trade = trade;
+        this.phone = phone;
     }
 
     public Long getId() {

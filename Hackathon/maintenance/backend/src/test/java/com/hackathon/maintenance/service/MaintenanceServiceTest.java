@@ -42,6 +42,7 @@ import com.hackathon.maintenance.exception.FieldValidationException;
 import com.hackathon.maintenance.exception.ForbiddenActionException;
 import com.hackathon.maintenance.exception.InvalidStatusException;
 import com.hackathon.maintenance.repo.MaintenanceRequestRepository;
+import com.hackathon.maintenance.repo.RequestEventRepository;
 import com.hackathon.maintenance.repo.TechnicianRepository;
 import com.hackathon.maintenance.repo.UserRepository;
 
@@ -51,6 +52,7 @@ class MaintenanceServiceTest {
 
     @Autowired MaintenanceService service;
     @Autowired MaintenanceRequestRepository requests;
+    @Autowired RequestEventRepository events;
     @Autowired TechnicianRepository technicians;
     @Autowired UserRepository users;
 
@@ -60,6 +62,7 @@ class MaintenanceServiceTest {
 
     @BeforeEach
     void setUp() {
+        events.deleteAll();
         requests.deleteAll();
         technicians.deleteAll();
         users.deleteAll();
@@ -90,7 +93,8 @@ class MaintenanceServiceTest {
 
     RequestResponse assign(Long id, Technician technician) {
         loginAs("mgr", Role.FACILITY_MANAGER);
-        return service.assign(id, technician.getId());
+        // these tests are not about trades, so a mismatch is always confirmed here (the rule itself is tested in MaintenanceHardeningTest)
+        return service.assign(id, technician.getId(), true);
     }
 
     RequestResponse status(Long id, String target, String notes) {
@@ -101,6 +105,15 @@ class MaintenanceServiceTest {
     RequestResponse finish(Long id) {
         status(id, "in_progress", null);
         return status(id, "resolved", "Fixed");
+    }
+
+    /** The queue, called the way these tests always did; the new filters, sorting and paging are tested in MaintenanceHardeningTest. */
+    List<RequestResponse> queue(RequestStatus status, Priority priority, Category category, Long technicianId, String aging, String search) {
+        return service.queue(status, null, priority, category, technicianId, aging, null, search, null, null, null);
+    }
+
+    List<RequestResponse> mine(String username, RequestStatus status, String search) {
+        return service.mine(username, status, search, null, null);
     }
 
     void backdate(Long id, int hoursAgo) {
@@ -140,12 +153,12 @@ class MaintenanceServiceTest {
         raise("res2", "garden", "Park", "low");
         assign(second.id(), electrician);
         loginAs("res1", Role.RESIDENT);
-        assertEquals(2, service.mine("res1", null, null).size());
-        assertEquals(1, service.mine("res1", RequestStatus.ASSIGNED, null).size());
-        assertEquals(1, service.mine("res1", null, "lobby").size());
-        assertEquals(1, service.mine("res1", null, second.number()).size());
+        assertEquals(2, mine("res1", null, null).size());
+        assertEquals(1, mine("res1", RequestStatus.ASSIGNED, null).size());
+        assertEquals(1, mine("res1", null, "lobby").size());
+        assertEquals(1, mine("res1", null, second.number()).size());
         loginAs("res2", Role.RESIDENT);
-        assertEquals(1, service.mine("res2", null, null).size());
+        assertEquals(1, mine("res2", null, null).size());
     }
 
     @Test
@@ -207,7 +220,7 @@ class MaintenanceServiceTest {
         assertEquals("Replaced the joint", resolved.resolutionNotes());
         assertNull(resolved.aging());
         loginAs("res1", Role.RESIDENT);
-        assertEquals("Replaced the joint", service.mine("res1", null, null).get(0).resolutionNotes());
+        assertEquals("Replaced the joint", mine("res1", null, null).get(0).resolutionNotes());
     }
 
     @Test
@@ -236,13 +249,13 @@ class MaintenanceServiceTest {
         backdate(aging.id(), 72);
         backdate(stale.id(), 24 * 6);
         loginAs("mgr", Role.FACILITY_MANAGER);
-        List<RequestResponse> all = service.queue(null, null, null, null, null, null);
+        List<RequestResponse> all = queue(null, null, null, null, null, null);
         assertEquals("FRESH", all.stream().filter(r -> r.id().equals(fresh.id())).findFirst().orElseThrow().aging());
         assertEquals("AGING", all.stream().filter(r -> r.id().equals(aging.id())).findFirst().orElseThrow().aging());
         RequestResponse staleOne = all.stream().filter(r -> r.id().equals(stale.id())).findFirst().orElseThrow();
         assertEquals("STALE", staleOne.aging());
         assertEquals(6, staleOne.ageDays());
-        assertEquals(List.of(stale.id()), service.queue(null, null, null, null, "stale", null).stream().map(RequestResponse::id).toList());
+        assertEquals(List.of(stale.id()), queue(null, null, null, null, "stale", null).stream().map(RequestResponse::id).toList());
     }
 
     @Test
@@ -257,7 +270,7 @@ class MaintenanceServiceTest {
         finish(done.id());
         loginAs("mgr", Role.FACILITY_MANAGER);
         assertEquals(List.of(emergency.id(), highOld.id(), lowOld.id(), done.id()),
-                service.queue(null, null, null, null, null, null).stream().map(RequestResponse::id).toList());
+                queue(null, null, null, null, null, null).stream().map(RequestResponse::id).toList());
     }
 
     @Test
@@ -266,12 +279,12 @@ class MaintenanceServiceTest {
         RequestResponse b = raise("res2", "garden", "Park", "low");
         assign(a.id(), plumber);
         loginAs("mgr", Role.FACILITY_MANAGER);
-        assertEquals(1, service.queue(RequestStatus.OPEN, null, null, null, null, null).size());
-        assertEquals(1, service.queue(null, Priority.HIGH, null, null, null, null).size());
-        assertEquals(List.of(b.id()), service.queue(null, null, Category.GARDEN, null, null, null).stream().map(RequestResponse::id).toList());
-        assertEquals(List.of(a.id()), service.queue(null, null, null, plumber.getId(), null, null).stream().map(RequestResponse::id).toList());
-        assertEquals(1, service.queue(null, null, null, null, null, "resident two").size());
-        assertEquals(1, service.queue(null, null, null, null, null, a.number()).size());
+        assertEquals(1, queue(RequestStatus.OPEN, null, null, null, null, null).size());
+        assertEquals(1, queue(null, Priority.HIGH, null, null, null, null).size());
+        assertEquals(List.of(b.id()), queue(null, null, Category.GARDEN, null, null, null).stream().map(RequestResponse::id).toList());
+        assertEquals(List.of(a.id()), queue(null, null, null, plumber.getId(), null, null).stream().map(RequestResponse::id).toList());
+        assertEquals(1, queue(null, null, null, null, null, "resident two").size());
+        assertEquals(1, queue(null, null, null, null, null, a.number()).size());
     }
 
     @Test
@@ -325,14 +338,14 @@ class MaintenanceServiceTest {
     @Test
     void rolesAreEnforced() {
         loginAs("res1", Role.RESIDENT);
-        assertThrows(AccessDeniedException.class, () -> service.queue(null, null, null, null, null, null));
+        assertThrows(AccessDeniedException.class, () -> queue(null, null, null, null, null, null));
         assertThrows(AccessDeniedException.class, () -> service.assign(1L, 1L));
         assertThrows(AccessDeniedException.class, () -> service.updateStatus(1L, "in_progress", null));
         assertThrows(AccessDeniedException.class, () -> service.dashboard());
         assertThrows(AccessDeniedException.class, () -> service.technicians());
         loginAs("mgr", Role.FACILITY_MANAGER);
         assertThrows(AccessDeniedException.class, () -> service.raise("mgr", new NewRequest("plumbing", "d", "l", "low")));
-        assertThrows(AccessDeniedException.class, () -> service.mine("mgr", null, null));
+        assertThrows(AccessDeniedException.class, () -> mine("mgr", null, null));
     }
 
     // ---------- concurrency ----------

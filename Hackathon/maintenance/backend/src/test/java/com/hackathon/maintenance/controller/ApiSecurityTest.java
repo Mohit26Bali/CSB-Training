@@ -23,6 +23,7 @@ import com.hackathon.maintenance.entity.Role;
 import com.hackathon.maintenance.entity.Technician;
 import com.hackathon.maintenance.entity.User;
 import com.hackathon.maintenance.repo.MaintenanceRequestRepository;
+import com.hackathon.maintenance.repo.RequestEventRepository;
 import com.hackathon.maintenance.repo.TechnicianRepository;
 import com.hackathon.maintenance.repo.UserRepository;
 import com.hackathon.maintenance.security.JwtService;
@@ -34,6 +35,7 @@ class ApiSecurityTest {
     @Autowired WebApplicationContext context;
     @Autowired UserRepository users;
     @Autowired MaintenanceRequestRepository requests;
+    @Autowired RequestEventRepository events;
     @Autowired TechnicianRepository technicians;
     @Autowired PasswordEncoder encoder;
     @Autowired JwtService jwt;
@@ -47,6 +49,7 @@ class ApiSecurityTest {
     @BeforeEach
     void setUp() {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        events.deleteAll();
         requests.deleteAll();
         technicians.deleteAll();
         users.deleteAll();

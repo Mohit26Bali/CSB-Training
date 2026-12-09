@@ -37,6 +37,7 @@ Without the profile the app needs `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET`,
 - **Resident:** report a problem (category, description, location, priority); see own requests with a five-step journey (reported, assigned, in progress, resolved, closed), who is assigned, how long it has waited and, once done, what was done.
 - **Facility manager:** a queue ordered by urgency (emergencies first, then the longest waiting) with filters for status, category, priority and age, and search by place, problem, reference (MR-3042) or resident; assign or reassign a technician (those of the right trade and with the fewest jobs listed first); start work, resolve with notes, close; a technician directory (add, make unavailable); a dashboard with where requests are, ageing counts, requests per category and each technician's workload.
 - Priority, category dashboard, search and filter, and an aging indicator (the case's bonus features).
+- **A history for every request** (who did what and when, including reassignments and every remark), a **target time by priority** with an overdue state, **resident controls** (cancel while open or assigned, add a note, confirm it was fixed, reopen it within 7 days), **duplicate handling** (a warning when the same problem is already reported, and managers can link repeats to the original) and a **trade check** when assigning someone of a different trade.
 
 ## Business rules
 
@@ -48,6 +49,11 @@ Without the profile the app needs `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET`,
 | Resolution notes are mandatory to resolve; the resident sees them | `400` field error |
 | Only active technicians can be assigned; a technician with active jobs cannot be made unavailable; technician names are unique | `400` |
 | Aging of an active request: under 2 days is fresh, 2 to 4 days ageing, 5 or more stale | computed |
+| Every request has a due time from its priority (emergency 4 hours, high 24 hours, medium 3 days, low 7 days; settings `app.targets.*-hours`). Past it, an active request is **overdue**. Never enforced | computed |
+| A technician whose trade differs from the request's category needs `allowTradeMismatch: true`; a generalist (trade OTHER) and OTHER requests never do | `409` "Confirm to assign anyway." |
+| A resident may cancel their request while it is open or assigned (optional reason), add notes while it is active, confirm a resolved one (closes it) or reopen it with a reason within 7 days of resolving (`app.reopen-days`). Cancelled is final | `409` / `400` / `403` |
+| A manager can close a request as a duplicate of another still-active one; the original counts both reports | `409` if either is finished |
+| Residents never see internal notes or which technician it was moved between | filtered |
 
 **Concurrency:** every assignment and status change locks the request row (under `READ_COMMITTED`), so when several managers click Start work on the same assigned request, or two resolve it, exactly one wins and the others get a clear `409`. The tests check both with parallel threads.
 
@@ -64,14 +70,25 @@ All endpoints except login and register need `Authorization: Bearer <token>`.
 | POST | /api/auth/register | public | Create an account (always the lowest role) |
 | GET | /api/auth/me | any | Current user |
 | POST | /api/requests | RESIDENT | Report `{category, description, location, priority}` |
-| GET | /api/requests/my?status=&search= | RESIDENT | Own requests |
+| GET | /api/health | public | `{"status":"UP"}` |
+| GET | /api/requests/my?status=&search=&page=&size= | RESIDENT | Own requests (page and size are optional, size 1 to 100) |
+| GET | /api/requests/similar?category=&location= | RESIDENT | Active requests already covering the same problem in the same place |
+| POST | /api/requests/{id}/cancel | RESIDENT (owner) | Withdraw while open or assigned `{reason?}` |
+| POST | /api/requests/{id}/notes | RESIDENT (owner) | Add a detail while active `{text}` |
+| POST | /api/requests/{id}/confirm | RESIDENT (owner) | Say it was fixed (closes it) |
+| POST | /api/requests/{id}/reopen | RESIDENT (owner) | Say it was not, within 7 days `{reason}` |
+| GET | /api/requests/{id}/events | owner / managers | The history (residents do not get internal notes or reassignments) |
 | GET | /api/requests/meta | any | Categories and priorities |
 | GET | /api/requests/{id} | owner / managers | One request |
-| GET | /api/manager/requests?status=&priority=&category=&technicianId=&aging=&search= | FACILITY_MANAGER | The queue |
-| PUT | /api/manager/requests/{id}/assign | FACILITY_MANAGER | Assign `{technicianId}` (moves OPEN to ASSIGNED) |
-| PUT | /api/manager/requests/{id}/status | FACILITY_MANAGER | Move `{status, notes?}` (notes mandatory for RESOLVED) |
+| GET | /api/manager/requests?status=&active=&priority=&category=&technicianId=&aging=&overdue=&search=&sort=&page=&size= | FACILITY_MANAGER | The queue. `sort` is urgency (default), oldest, newest or overdue; `search` takes text or a reference (MR-3042) |
+| GET | /api/manager/requests/counts | FACILITY_MANAGER | Counts for the queue's tabs, from one grouped query |
+| POST | /api/manager/requests/{id}/notes | FACILITY_MANAGER | A note `{text, internal?}` |
+| PUT | /api/manager/requests/{id}/duplicate-of/{originalId} | FACILITY_MANAGER | Close as a repeat of another active request |
+| PUT | /api/manager/requests/{id}/assign | FACILITY_MANAGER | Assign `{technicianId, allowTradeMismatch?}` (moves OPEN to ASSIGNED) |
+| PUT | /api/manager/requests/{id}/status | FACILITY_MANAGER | Move `{status, notes?}` (notes mandatory for RESOLVED; a remark on any change is kept in the history) |
 | GET | /api/manager/technicians | FACILITY_MANAGER | Technicians with their active jobs |
 | POST | /api/manager/technicians | FACILITY_MANAGER | Add `{name, trade, phone?}` |
+| PUT | /api/manager/technicians/{id} | FACILITY_MANAGER | Edit `{name, trade, phone?}` |
 | PUT | /api/manager/technicians/{id}/active?value= | FACILITY_MANAGER | Make available or unavailable |
 | GET | /api/manager/dashboard | FACILITY_MANAGER | Statuses, ageing, categories, technician load |
 
@@ -89,25 +106,29 @@ React (5110) / Postman  ->  Controller  ->  Service  ->  Repository  ->  MySQL
 
 ```
 backend/src/main/java/com/hackathon/maintenance
-├── config        SecurityConfig (JWT filter chain, CORS), DataInitializer (demo data)
-├── security      JwtService, JwtAuthenticationFilter, JSON 401/403 handlers
+├── config        SecurityConfig (JWT filter chain, CORS), ClockConfig, Targets (due times), DataInitializer (demo data), EventBackfill (history for older requests), SchemaUpgrade (see below)
+├── security      JwtService, JwtAuthenticationFilter, RequestIdFilter, JSON 401/403 handlers
 ├── controller    AuthController, RequestController (everyone), ManagerController
 ├── service       MaintenanceService (requests, queue, assignment, status flow, technicians, dashboard), AuthService, LoginAttemptService
-├── repo          UserRepository, MaintenanceRequestRepository (row lock), TechnicianRepository
-├── entity        User, MaintenanceRequest, Technician, Role, Category, Priority, RequestStatus (knows its legal next steps)
+├── repo          UserRepository, MaintenanceRequestRepository (row lock, SQL queue and counts), TechnicianRepository (row lock), RequestEventRepository
+├── entity        User, MaintenanceRequest, Technician, RequestEvent (the history), Role, Category, Priority, RequestStatus (knows its legal next steps), EventType
 ├── dto           requests and responses, ErrorResponse
 └── exception     GlobalExceptionHandler and the business exceptions
 frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav, demo accounts)
 ```
 
 Controllers handle HTTP only, services hold the business rules, repositories only query.
-Data processing in the services uses Java Streams. Tables are created by Hibernate: `users`, `technicians` (unique name, trade, active) and `maintenance_requests` (resident and technician FKs, status, location, resolution notes).
+Lists are filtered, searched, sorted and counted in SQL (ids first, then the rows), and paged when `page` and `size` are given. Tables are created by Hibernate: `users`, `technicians` (unique name, trade, active), `maintenance_requests` (resident and technician FKs, status, location, due time, reports, resolution notes) and `request_events` (the history).
+
+**Concurrency:** assigning a technician and making one unavailable both take the technician's row lock first (then the request's), so a technician can never end up unavailable while holding a job; linking duplicates takes both requests' locks, lowest id first. Parallel tests cover both.
+
+**Enums are stored as text.** On MySQL, Hibernate creates a plain enum field as a native `ENUM` column and never alters it, so a new value (this release adds `CANCELLED`) would be refused on an existing database. The entities now map every enum as `varchar`, and `SchemaUpgrade` turns any old native-enum column into `varchar(30)` once, on start. It does nothing on a new database. **Check it on a copy of your real database before relying on it**: it could only be tested here against H2.
 
 ## Tests
 
 ```bash
 cd backend
-./mvnw test        # 28 tests on in-memory H2 (no MySQL needed): reporting, visibility, assignment, status flow, ageing, queue order, technicians, dashboard, roles, parallel updates
+./mvnw test        # 86 tests on in-memory H2 (no MySQL needed): the rules, history, resident controls, duplicates, targets, paging and search, security of every endpoint, the demo data, and parallel updates
 ```
 
 API walkthrough with the Postman CLI (backend must be running; the run is repeatable):
@@ -116,13 +137,13 @@ API walkthrough with the Postman CLI (backend must be running; the run is repeat
 postman collection run docs/postman/Maintenance.postman_collection.json
 ```
 
-It runs 53 requests (83 assertions). It registers a fresh resident and uses a uniquely named location and technician each run, so it can be run many times. You can also import the file into the Postman app.
+It runs 102 requests (167 assertions): the original 53, then folder 8 for the hardening pass. It registers a fresh resident and uses a uniquely named location and technician each run, so it can be run many times. You can also import the file into the Postman app.
 
 ## Configuration
 
 Environment variables override the defaults in `application.properties`:
 `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET` (32+ characters) are required: the app names any that is missing and stops. The `dev`
-profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data).
+profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data), `APP_TIMEZONE` (default `Asia/Kolkata`: every time, ageing and due date follows it, not the server's). Targets and the reopen window are `app.targets.*-hours` and `app.reopen-days` in `application.properties`. Every response carries an `X-Request-Id`, and the same id is on every log line.
 
 ## Images
 
@@ -132,6 +153,5 @@ and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `
 ## Known limitations
 
 - No photos of the problem, no scheduled visits and no notifications.
-- Filtering, search and the queue order are done in memory (Java Streams), which is fine for one community but would need paging at scale.
 - Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.

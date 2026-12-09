@@ -1,12 +1,15 @@
 package com.hackathon.maintenance.config;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.annotation.Order;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,11 +26,12 @@ import com.hackathon.maintenance.repo.TechnicianRepository;
 import com.hackathon.maintenance.repo.UserRepository;
 
 /**
- * Seeds two facility managers, 30 residents, nine technicians (one unavailable) and 40 requests in every state: open ones of
+ * Seeds two facility managers, 30 residents, nine technicians (one unavailable) and 42 requests in every state: open ones of
  * different ages (fresh, ageing, stale), assigned, in progress, resolved and closed, with resolution notes. aarav.sharma has one
  * request in each of the five states. Idempotent: users and technicians only when missing, requests only when there are none.
  */
 @Component
+@Order(10)
 @ConditionalOnProperty(name = "app.seed.enabled", havingValue = "true")
 public class DataInitializer implements CommandLineRunner {
 
@@ -85,12 +89,17 @@ public class DataInitializer implements CommandLineRunner {
     private final TechnicianRepository technicians;
     private final MaintenanceRequestRepository requests;
     private final PasswordEncoder encoder;
+    private final Clock clock;
+    private final Targets targets;
 
-    public DataInitializer(UserRepository users, TechnicianRepository technicians, MaintenanceRequestRepository requests, PasswordEncoder encoder) {
+    public DataInitializer(UserRepository users, TechnicianRepository technicians, MaintenanceRequestRepository requests, PasswordEncoder encoder,
+                           Clock clock, Targets targets) {
         this.users = users;
         this.technicians = technicians;
         this.requests = requests;
         this.encoder = encoder;
+        this.clock = clock;
+        this.targets = targets;
     }
 
     @Override
@@ -123,7 +132,7 @@ public class DataInitializer implements CommandLineRunner {
 
     private void seedRequests() {
         Random random = new Random(10);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
         List<User> residents = RESIDENTS.stream().map(r -> users.findByUsername(r[0]).orElseThrow()).toList();
         List<Technician> active = technicians.findAllByOrderByNameAsc().stream().filter(Technician::isActive).toList();
 
@@ -145,7 +154,8 @@ public class DataInitializer implements CommandLineRunner {
             User resident = residents.get(who);
             String location = BLOCKS.get(who % BLOCKS.size()) + ", Flat " + (1 + who % 8) + "0" + (1 + who % 4);
             Category category = (Category) issue[0];
-            MaintenanceRequest r = new MaintenanceRequest(category, (String) issue[1], location, (Priority) issue[2], resident);
+            MaintenanceRequest r = new MaintenanceRequest(category, (String) issue[1], location, (Priority) issue[2], resident, now,
+                    targets.dueAt((Priority) issue[2], now));
 
             LocalDateTime created = switch (status) {
                 case OPEN -> now.minusHours(openAgesHours[i]);
@@ -153,6 +163,7 @@ public class DataInitializer implements CommandLineRunner {
                 case IN_PROGRESS -> now.minusHours(30 + random.nextInt(90));
                 case RESOLVED -> now.minusDays(2 + random.nextInt(6));
                 case CLOSED -> now.minusDays(10 + random.nextInt(70));
+                case CANCELLED -> now.minusDays(2);
             };
             Technician tech = status == RequestStatus.OPEN ? null : technicianFor(category, active);
             LocalDateTime assigned = tech == null ? null : created.plusHours(2 + random.nextInt(6));
@@ -160,8 +171,27 @@ public class DataInitializer implements CommandLineRunner {
             LocalDateTime resolved = status == RequestStatus.RESOLVED || status == RequestStatus.CLOSED ? started.plusHours(4 + random.nextInt(36)) : null;
             LocalDateTime closed = status == RequestStatus.CLOSED ? resolved.plusDays(1 + random.nextInt(3)) : null;
             r.forceState(status, tech, created, assigned, started, resolved, closed, resolved == null ? null : (String) issue[3]);
+            r.forceDue(targets.dueAt((Priority) issue[2], created));
             toSave.add(r);
         }
         requests.saveAll(toSave);
+        seedExtras(toSave, residents, now);
+    }
+
+    /** A cancelled request (aarav's, so every state shows for that account) and a duplicate the manager already linked to an open lift fault. */
+    private void seedExtras(List<MaintenanceRequest> saved, List<User> residents, LocalDateTime now) {
+        LocalDateTime cancelledAt = now.minusDays(5);
+        MaintenanceRequest cancelled = new MaintenanceRequest(Category.CLEANING, "The notice board in the lobby has fallen off the wall.", "Block A, Flat 101",
+                Priority.LOW, residents.get(0), cancelledAt, targets.dueAt(Priority.LOW, cancelledAt));
+        cancelled.forceState(RequestStatus.OPEN, null, cancelledAt, null, null, null, null, null);
+        cancelled.cancel(cancelledAt.plusHours(20));
+
+        MaintenanceRequest lift = saved.get(2); // the open lift fault
+        LocalDateTime again = lift.getCreatedAt().plusHours(3);
+        MaintenanceRequest duplicate = new MaintenanceRequest(lift.getCategory(), lift.getDescription(), lift.getLocation(), lift.getPriority(),
+                residents.get(1), again, targets.dueAt(lift.getPriority(), again));
+        duplicate.closeAsDuplicateOf(lift.getId(), again.plusHours(1));
+        lift.addReports(1, now);
+        requests.saveAll(List.of(cancelled, duplicate, lift));
     }
 }
