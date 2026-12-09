@@ -116,7 +116,7 @@ Lists are paged, searched and sorted in SQL (ids first, then the rows), and the 
 
 ```bash
 cd backend
-./mvnw test        # 51 tests on in-memory H2 (no MySQL needed): eligibility maths, recorded awards, locked criteria, award limits, withdrawals, sorting and paging, roles, statistics, parallel approvals and double clicks
+./mvnw test        # 54 tests on in-memory H2 (no MySQL needed): eligibility maths, recorded awards, locked criteria, award limits, withdrawals, sorting and paging, roles, statistics, parallel approvals and double clicks
 cd ../frontend
 npm test           # 12 unit tests for the display helpers and the score preview
 npm run e2e        # 42 browser tests in Edge: every flow, WCAG 2.2 AA (axe) in light and dark, layout at 390, 768, 1024 and 1440 px, keyboard and dialogs
@@ -137,6 +137,10 @@ It runs 76 requests (126 assertions). It registers fresh students, creates uniqu
 Environment variables override the defaults in `application.properties`:
 `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET` (32+ characters) are required: the app names any that is missing and stops. The `dev`
 profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data).
+
+## Upgrading an older MySQL database
+
+On MySQL, Hibernate creates a plain enum field as a native `ENUM` column and never alters it, so the status `WITHDRAWN` (added when students could withdraw) would be refused on a database created before that change. The entities now map their enums as text, and `SchemaUpgrade` converts any old native-enum column (`applications.status`, `users.role`) to `varchar(30)` once, on start; on a new database it does nothing. It could only be tested here against H2 (the statements are unit-tested), so **try it on a copy of your database first**.
 
 ## Known limitations
 

@@ -14,6 +14,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import jakarta.persistence.UniqueConstraint;
 
 /** One student's application to one scholarship. The unique constraint is the last line of defence against applying twice. */
@@ -56,6 +58,7 @@ public class Application {
     private boolean meetsCriteria;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 10)
     private ApplicationStatus status = ApplicationStatus.SUBMITTED;
 
