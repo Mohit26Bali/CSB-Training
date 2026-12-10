@@ -39,6 +39,8 @@ test('register, refer with field errors, consent and a resume', async ({ page })
   const download = page.waitForEvent('download')
   await page.getByRole('dialog').getByRole('link', { name: 'Download' }).click()
   expect((await download).suggestedFilename()).toBe('cv.pdf')
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
 test('only a PDF is taken; withdraw hides the controls', async ({ page }) => {

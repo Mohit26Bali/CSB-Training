@@ -33,6 +33,9 @@ function Preview({ referral, recruiter, onClose }: { referral: Referral; recruit
           </a>
         </div>
       )}
+      <Button variant="secondary" className="mt-3" onClick={onClose}>
+        Close
+      </Button>
     </Modal>
   )
 }
