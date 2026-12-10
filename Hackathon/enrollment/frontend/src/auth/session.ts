@@ -39,4 +39,4 @@ export function clearSession(): void {
 }
 
 /** Fired by the HTTP client when the server says the token is no longer valid. */
-export const SESSION_EXPIRED_EVENT = 'enrollment:session-expired'
+export const SESSION_EXPIRED_EVENT = 'complaints:session-expired'

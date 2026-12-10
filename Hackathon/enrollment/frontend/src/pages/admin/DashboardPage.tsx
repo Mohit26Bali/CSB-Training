@@ -2,65 +2,65 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import { adminApi } from '../../api/endpoints'
-import { EmptyState, ErrorState, LoadingState, PageHeader, SeatBar, Tag } from '../../components/ui'
+import { ErrorState, LoadingState, PageHeader } from '../../components/ui'
+import { seatsText } from '../../format'
 
-function Stat({ label, value, hint, to, tone }: { label: string; value: number; hint?: string; to?: string; tone?: string }) {
+function Tile({ label, value, to }: { label: string; value: number; to?: string }) {
   const body = (
-    <div className="h-full rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
-      <p className={`mt-1 text-3xl font-semibold tabular-nums ${tone ?? 'text-slate-900'}`}>{value}</p>
-      {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
-    </div>
+    <>
+      <p className="text-sm font-medium text-muted">{label}</p>
+      <p className="font-display text-3xl font-semibold">{value}</p>
+    </>
   )
   return to ? (
-    <Link to={to} className="block rounded-xl hover:ring-2 hover:ring-brand-100">
+    <Link to={to} className="card block p-5 transition-colors hover:bg-sunken">
       {body}
     </Link>
   ) : (
-    body
+    <div className="card p-5">{body}</div>
   )
 }
 
 export function DashboardPage() {
-  const dashboard = useQuery({ queryKey: ['admin', 'dashboard'], queryFn: adminApi.dashboard })
-
-  if (dashboard.isPending) return <LoadingState label="Loading dashboard…" />
-  if (dashboard.isError) return <ErrorState message={errorMessage(dashboard.error)} onRetry={() => dashboard.refetch()} />
-
+  const dashboard = useQuery({ queryKey: ['dashboard'], queryFn: adminApi.dashboard, refetchInterval: 30_000 })
+  if (dashboard.isLoading) return <LoadingState label="Loading the overview…" />
+  if (dashboard.isError || !dashboard.data) return <ErrorState message={errorMessage(dashboard.error)} onRetry={() => void dashboard.refetch()} />
   const d = dashboard.data
-  const busiest = [...d.courses].sort((a, b) => b.approvedCount / b.capacity - a.approvedCount / a.capacity)
-
+  const busiest = [...d.courses]
+    .filter((c) => c.active)
+    .sort((a, b) => b.waitlistCount - a.waitlistCount || b.approvedCount / b.capacity - a.approvedCount / a.capacity || a.title.localeCompare(b.title))
+    .slice(0, 8)
   return (
     <>
-      <PageHeader title="Dashboard" subtitle="Enrollment activity across all courses." />
-
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
-        <Stat label="Active courses" value={d.activeCourses} hint={`${d.totalCourses} in total`} to="/admin/courses" />
-        <Stat label="Employees" value={d.totalEmployees} />
-        <Stat label="Pending" value={d.pending} hint="Waiting for review" to="/admin/requests" tone="text-amber-600" />
-        <Stat label="Approved" value={d.approved} tone="text-emerald-600" />
-        <Stat label="Rejected" value={d.rejected} tone="text-rose-600" />
+      <PageHeader title="Overview" subtitle="Requests waiting for you, and how full the courses are." />
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Tile label="Waiting for a decision" value={d.pending} to="/admin/requests?status=PENDING" />
+        <Tile label="On a waiting list" value={d.waitlisted} to="/admin/requests?status=WAITLISTED" />
+        <Tile label="Approved" value={d.approved} to="/admin/requests?status=APPROVED" />
+        <Tile label="Completed" value={d.completed} to="/admin/requests?status=COMPLETED" />
+        <Tile label="Rejected" value={d.rejected} to="/admin/requests?status=REJECTED" />
+        <Tile label="Open courses" value={d.activeCourses} to="/admin/courses" />
+        <Tile label="All courses" value={d.totalCourses} />
+        <Tile label="Employees" value={d.totalEmployees} />
       </div>
-
-      <h2 className="mb-3 mt-10 text-lg font-semibold text-slate-900">Seats by course</h2>
-      {busiest.length === 0 ? (
-        <EmptyState title="No courses yet" hint="Create a course to start taking enrollments." />
-      ) : (
-        <ul className="grid gap-3 md:grid-cols-2">
+      <section aria-labelledby="fill" className="mt-8">
+        <h2 id="fill" className="font-display text-xl font-semibold">
+          Fullest open courses
+        </h2>
+        <ul className="mt-2 divide-y divide-line">
           {busiest.map((c) => (
-            <li key={c.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <p className="font-medium text-slate-900">{c.title}</p>
-                <div className="flex gap-1.5">
-                  <Tag>{c.category}</Tag>
-                  {!c.active && <Tag>Inactive</Tag>}
-                </div>
+            <li key={c.id} className="py-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="font-medium">{c.title}</span>
+                <span className="text-sm text-muted">{seatsText(c)}</span>
               </div>
-              <SeatBar approved={c.approvedCount} pending={c.pendingCount} capacity={c.capacity} />
+              <div aria-hidden="true" className="bar mt-1">
+                <span style={{ width: `${Math.min(100, Math.round((c.approvedCount / c.capacity) * 100))}%` }} />
+              </div>
             </li>
           ))}
         </ul>
-      )}
+      </section>
     </>
   )
 }

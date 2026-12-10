@@ -11,17 +11,17 @@ You need Java 17 (`JAVA_HOME` must point at it), Node 20+, and MySQL 8 running o
 # one-time: create the database (use your own MySQL login; it asks for the password)
 mysql -u"$DB_USERNAME" -p -e "CREATE DATABASE IF NOT EXISTS course_enrollment"
 
-# terminal 1: backend  (http://localhost:8080)
+# terminal 1: backend  (http://localhost:8120)
 cd backend
 ./run-dev.sh                    # PowerShell: .\run-dev.cmd   (the dev profile)
 
-# terminal 2: front end  (http://localhost:5173)
+# terminal 2: front end  (http://localhost:5120)
 cd frontend
 npm install                     # first time only
 npm run dev
 ```
 
-Open <http://localhost:5173>. The sun/moon button (top right) switches between light and dark mode; it follows your
+Open <http://localhost:5120>. The sun/moon button (top right) switches between light and dark mode; it follows your
 operating system setting until you choose, then remembers your choice. On first start the backend creates the tables.
 
 `run-dev` uses the `dev` profile: a public development signing key and demo users with the published passwords below, so use it
@@ -63,7 +63,7 @@ com.hackathon.enrollment
 ├── controller    Auth, Course, Enrollment, AdminCourse, AdminEnrollment, AdminDashboard
 ├── service       AuthService, LoginAttemptService, CourseService, EnrollmentService, DashboardService
 ├── repo          JpaRepository interfaces (row-locking queries for capacity)
-├── entity        User, Course, Enrollment, Role, EnrollmentStatus
+├── entity        User, Course, Enrollment, EnrollmentEvent, Role, EnrollmentStatus
 ├── dto           request/response objects, ErrorResponse (with per-field errors)
 └── exception     GlobalExceptionHandler and the business exceptions
 frontend/src
@@ -74,15 +74,16 @@ frontend/src
 ```
 
 Controllers handle HTTP only, services hold every business rule, repositories only query.
-Data processing in the services uses Java Streams.
+Lists are filtered, searched, sorted and paged in SQL.
 
 ## Database
 
 | Table | Notes |
 |---|---|
 | `users` | `username` UNIQUE, BCrypt `password`, `role` (`ADMIN` / `EMPLOYEE`), `enabled` |
-| `courses` | `title`, `description`, `category`, `image_url`, `capacity`, `active`, `created_at` |
-| `enrollments` | FKs to user and course, `status`, `requested_at`, `decided_by`, `decided_at`, **UNIQUE (`user_id`, `course_id`)** |
+| `courses` | `title`, `description`, `category`, `image_url`, `capacity`, `active`, `start_date`, `enrollment_deadline`, `created_at` |
+| `enrollments` | FKs to user and course, `status`, `requested_at`, `decided_by`, `decided_at`, `reason`, **UNIQUE (`user_id`, `course_id`)** |
+| `enrollment_events` | what happened to each request: status, who, why, when |
 
 Tables are created and updated by Hibernate (`ddl-auto=update`).
 
@@ -99,77 +100,57 @@ other request. The user is re-read from the database on each request, so disabli
 
 Self-registration always creates an EMPLOYEE; a `role` in the request is ignored.
 
-## API reference
+## API
 
 | Method | URL | Role | Purpose |
 |---|---|---|---|
-| POST | `/api/auth/login` | public | Log in, returns the token |
-| POST | `/api/auth/register` | public | Create an employee account |
-| GET | `/api/auth/me` | any | Current user |
-| GET | `/api/courses?search=&category=` | any | Browse **active** courses |
-| GET | `/api/courses/categories` | any | Categories of active courses |
-| POST | `/api/enrollments` | EMPLOYEE | Request enrollment `{"courseId": 1}` |
-| GET | `/api/enrollments/my` | EMPLOYEE | Own requests, newest first |
-| DELETE | `/api/enrollments/{id}` | EMPLOYEE | Cancel own **pending** request |
-| GET | `/api/admin/dashboard` | ADMIN | Totals and per-course seat counts |
-| GET | `/api/admin/courses?search=&category=` | ADMIN | All courses, including inactive |
-| POST | `/api/admin/courses` | ADMIN | Create a course |
-| PUT | `/api/admin/courses/{id}` | ADMIN | Update a course |
-| DELETE | `/api/admin/courses/{id}` | ADMIN | Delete, or close it if it has enrollments |
-| POST | `/api/admin/courses/{id}/reject-pending` | ADMIN | Reject every pending request of a course |
-| GET | `/api/admin/enrollments[?status=PENDING]` | ADMIN | List requests |
-| PUT | `/api/admin/enrollments/{id}/approve` | ADMIN | Approve a pending request |
-| PUT | `/api/admin/enrollments/{id}/reject` | ADMIN | Reject a pending request |
+| GET | `/api/health` | public | Is the app up |
+| POST | `/api/auth/login`, `/api/auth/register` | public | Log in; create an employee account |
+| GET | `/api/courses?search=&category=`, `/api/courses/categories` | any | Browse active courses |
+| POST, DELETE | `/api/enrollments`, `/api/enrollments/{id}` | EMPLOYEE | Ask for a seat; withdraw |
+| GET | `/api/enrollments/my`, `/{id}/history` | EMPLOYEE | Own requests and their history |
+| GET, POST, PUT, DELETE | `/api/admin/courses`, `/{id}` | ADMIN | Manage courses |
+| GET, POST | `/api/admin/courses/{id}/roster`, `/{id}/reject-pending` `{reason}` | ADMIN | Roster; reject all with a reason |
+| GET, POST | `/api/admin/enrollments` | ADMIN | List and search requests; enroll someone `{courseId, username}` |
+| PUT | `/api/admin/enrollments/{id}/approve`, `/reject`, `/remove`, `/completion` | ADMIN | Decide, remove (with reason), record attendance |
+| GET | `/api/admin/enrollments/{id}/history`, `/api/admin/dashboard` | ADMIN | History; overview |
 
-Course body: `title` (required, max 100), `description` (max 255), `category` (required, max 50),
-`capacity` (1 to 10000), `imageUrl` (optional: a site path like `/course-images/x.jpg` or an http(s) URL), `active`.
-
-Every error has the same shape. Validation errors also list each bad field:
-
-```json
-{
-  "status": 400,
-  "error": "Bad Request",
-  "message": "title: Title is required",
-  "fieldErrors": { "title": "Title is required" },
-  "timestamp": "2026-10-22T16:20:41.123"
-}
-```
+Lists take optional `page` (from 0) and `size` (1 to 100). Errors share one shape, with each bad field listed.
 
 ## Business rules
 
 | Rule | Result |
 |---|---|
-| A user cannot enroll in the same course twice (service check and DB unique constraint) | `409` |
-| Enrollment cannot exceed capacity (checked on request **and** on approval) | `409` |
-| Inactive courses cannot accept or approve enrollments | `400` |
-| Only `PENDING` requests can be approved, rejected or cancelled | `409` |
-| Capacity cannot be lowered below the number of approved seats | `409` |
-| Course titles are unique, ignoring case | `409` |
+| A person cannot be on the same course twice; after a rejection or cancellation they may ask again | `409` / allowed |
+| A full course (or one with people waiting) puts a new request on the waiting list; a freed seat moves the first to pending | `WAITLISTED` |
+| Approval never goes past capacity | `409` |
+| No requests after the deadline or once the course has started; the deadline cannot be after the start | `400` |
+| Rejecting or removing needs a reason, which the employee sees | `400` field error |
+| An employee may withdraw a pending or waiting request, or an approved seat before the course starts | `409` otherwise |
+| Closing a course cancels every pending and waiting request | automatic |
+| Completed or absent can be recorded once the course has started (or has no start date) | `400` / `409` |
+| Inactive courses accept nothing; capacity cannot go below the seats taken; titles are unique | `400` / `409` |
 
-Design decisions:
+Every change that can move a seat locks the course row first, under `READ_COMMITTED`. Each request keeps a history of what happened, by whom and why.
 
-- Capacity counts **approved** enrollments only; pending requests do not hold a seat.
-- Rejected requests are final: the employee cannot request that course again. Cancelling a pending request deletes it.
-- Deleting a course that has enrollments closes it instead, so history is kept.
-- **Concurrency:** requests, approvals and course updates take a row lock on the course (and approvals on the
-  enrollment), under `READ_COMMITTED`. Two admins approving the last seat at once cannot both succeed.
-- Every decision records who made it and when (`decidedBy`, `decidedAt`).
+**Enums are stored as text.** On MySQL, Hibernate creates a plain enum field as a native `ENUM` column and never alters it, so the new statuses (`WAITLISTED`, `CANCELLED`, `COMPLETED`, `ABSENT`) would be refused on an existing database. `SchemaUpgrade` converts old columns once, on start. **Check it on a copy of your real database first**: it could only be tested here against H2.
 
 ## Tests
 
 ```bash
-./mvnw test            # 20 tests on in-memory H2: business rules, concurrency, security, validation
+cd backend
+./mvnw test        # 37 tests on in-memory H2 (no MySQL needed)
+
+cd frontend
+npm test           # 5 unit tests
+npm run e2e        # 32 browser tests in Edge/Chrome: both roles, 4 screen sizes, axe WCAG 2.2 AA in light and dark, 44 px targets, keyboard
 ```
 
-API walkthrough with the Postman CLI (start the backend first; the run is repeatable):
+`npm run e2e` starts its own backend on port 8120 (in-memory H2 with the demo data) and Vite on 5120, so both must be free. `SHOTS=1 npx playwright test screenshots` refreshes the pictures.
 
-```bash
-postman collection run docs/postman/CourseEnrollment.postman_collection.json
-```
+With the backend running, `postman collection run docs/postman/CourseEnrollment.postman_collection.json` runs 55 requests (91 assertions).
 
-Or import `docs/postman/CourseEnrollment.postman_collection.json` into the Postman app and run it with the Collection Runner.
-It runs 39 requests (64 assertions) covering login, browsing, enrolling, approving, full courses and security checks.
+Ports are 8120 (API) and 5120 (web), moved from 8080 and 5173 so this app no longer clashes with others. `APP_TIMEZONE` (default `Asia/Kolkata`) sets the zone for deadlines and start dates.
 
 ## Configuration
 
@@ -181,12 +162,11 @@ Environment variables override the defaults in `application.properties`:
 | `DB_USERNAME` / `DB_PASSWORD` | required (the `dev` profile defaults the user to `root`) |
 | `JWT_SECRET` | required, 32+ characters (the `dev` profile supplies a public development value) |
 | `SEED_DEMO_DATA` | `false`; `true` creates the demo accounts and data |
-| `CORS_ORIGINS` | `http://localhost:5173` |
+| `CORS_ORIGINS` | `http://localhost:5120` |
 
 ## Images
 
-Course and login pictures live in `frontend/public/course-images` and `frontend/public/hero`. They were downloaded from
-[Pexels](https://www.pexels.com) (free licence) with `tools/fetch_course_images.py` (in the Hackathon folder). Run it with `PEXELS_API_KEY` set to refresh them.
+The course pictures in `frontend/public/course-images` come from [Pexels](https://www.pexels.com) (free licence), downloaded with `tools/fetch_course_images.py` (in the Hackathon folder, needs `PEXELS_API_KEY`). There are no other photos: the pages use type and colour, with self-hosted fonts.
 
 ## Known limitations
 

@@ -177,14 +177,19 @@ public class DataInitializer implements CommandLineRunner {
         }
         courseRepository.saveAll(courses);
         courses.stream().filter(c -> c.getTitle().equals("Cyber Awareness")).findFirst().ifPresent(c -> {
+            // fill its one seat, so the next person is on a waiting list
             if (enrollmentRepository.countByCourseAndStatus(c, EnrollmentStatus.APPROVED) < c.getCapacity()) {
-                return;
+                queue(c, "employee3", EnrollmentStatus.APPROVED, 30);
             }
-            userRepository.findByUsername("aarav.sharma").filter(u -> !enrollmentRepository.existsByUserAndCourse(u, c)).ifPresent(u -> {
-                Enrollment e = new Enrollment(u, c);
-                e.ask(EnrollmentStatus.WAITLISTED, LocalDateTime.now(clock).minusHours(5));
-                enrollmentRepository.save(e);
-            });
+            queue(c, "aarav.sharma", EnrollmentStatus.WAITLISTED, 5);
+        });
+    }
+
+    private void queue(Course course, String username, EnrollmentStatus status, int hoursAgo) {
+        userRepository.findByUsername(username).filter(u -> !enrollmentRepository.existsByUserAndCourse(u, course)).ifPresent(u -> {
+            Enrollment e = new Enrollment(u, course);
+            e.ask(status, LocalDateTime.now(clock).minusHours(hoursAgo));
+            enrollmentRepository.save(e);
         });
     }
 

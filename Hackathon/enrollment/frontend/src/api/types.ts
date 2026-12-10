@@ -1,5 +1,5 @@
 export type Role = 'ADMIN' | 'EMPLOYEE'
-export type EnrollmentStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
+export type EnrollmentStatus = 'PENDING' | 'WAITLISTED' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'COMPLETED' | 'ABSENT'
 
 export interface Course {
   id: number
@@ -11,6 +11,10 @@ export interface Course {
   active: boolean
   approvedCount: number
   pendingCount: number
+  waitlistCount: number
+  startDate: string | null
+  enrollmentDeadline: string | null
+  open: boolean
 }
 
 export interface CourseInput {
@@ -20,6 +24,8 @@ export interface CourseInput {
   imageUrl: string
   capacity: number
   active: boolean
+  startDate: string | null
+  enrollmentDeadline: string | null
 }
 
 export interface Enrollment {
@@ -32,6 +38,17 @@ export interface Enrollment {
   requestedAt: string
   decidedBy: string | null
   decidedAt: string | null
+  reason: string | null
+  waitlistPosition: number | null
+  courseStartDate: string | null
+  canCancel: boolean
+}
+
+export interface HistoryEntry {
+  status: EnrollmentStatus
+  actor: string
+  note: string | null
+  at: string
 }
 
 export interface AuthResponse {
@@ -49,6 +66,8 @@ export interface Dashboard {
   pending: number
   approved: number
   rejected: number
+  waitlisted: number
+  completed: number
   courses: Course[]
 }
 
@@ -60,4 +79,19 @@ export interface RegisterInput {
   username: string
   password: string
   fullname: string
+}
+
+export interface CourseFilter {
+  search?: string
+  category?: string
+  page?: number
+  size?: number
+}
+
+export interface EnrollmentFilter {
+  status?: EnrollmentStatus
+  courseId?: number
+  search?: string
+  page?: number
+  size?: number
 }

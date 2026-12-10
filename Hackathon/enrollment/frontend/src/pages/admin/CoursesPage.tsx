@@ -1,184 +1,99 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { errorMessage } from '../../api/client'
-import { adminApi, courseApi } from '../../api/endpoints'
+import { adminApi } from '../../api/endpoints'
 import type { Course } from '../../api/types'
-import { useToast } from '../../components/Toast'
-import { Button, ConfirmDialog, CourseImage, EmptyState, ErrorState, LoadingState, PageHeader, SeatBar, Tag } from '../../components/ui'
+import { ConfirmDialog, CourseForm, ReasonDialog, RosterDrawer } from '../../components/Dialogs'
+import { Pager, SearchBox } from '../../components/parts'
+import { Button, CourseImage, EmptyState, ErrorState, LoadingState, PageHeader } from '../../components/ui'
+import { cleanFilter, datesText, plural, seatsText } from '../../format'
 import { useDebounced } from '../../hooks'
-import { CourseFormModal } from './CourseFormModal'
 
-type Pending =
-  | { kind: 'delete'; course: Course }
-  | { kind: 'reject-pending'; course: Course }
-  | { kind: 'toggle'; course: Course }
+const SIZE = 10
+type Open = { kind: 'form'; course: Course | null } | { kind: 'roster' | 'delete' | 'reject'; course: Course } | null
 
 export function CoursesPage() {
-  const toast = useToast()
-  const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
-  const [category, setCategory] = useState('')
-  const debouncedSearch = useDebounced(search)
-  const [editing, setEditing] = useState<Course | 'new' | null>(null)
-  const [confirm, setConfirm] = useState<Pending | null>(null)
-
-  const courses = useQuery({
-    queryKey: ['admin', 'courses', debouncedSearch, category],
-    queryFn: () => adminApi.courses({ search: debouncedSearch, category }),
-    placeholderData: (previous) => previous,
-  })
-  const categories = useQuery({ queryKey: ['categories'], queryFn: courseApi.categories })
-
-  const act = useMutation({
-    mutationFn: async (p: Pending) => {
-      if (p.kind === 'delete') return (await adminApi.deleteCourse(p.course.id)).message
-      if (p.kind === 'reject-pending') return (await adminApi.rejectPending(p.course.id)).message
-      const c = p.course
-      await adminApi.updateCourse(c.id, {
-        title: c.title,
-        description: c.description ?? '',
-        category: c.category,
-        imageUrl: c.imageUrl ?? '',
-        capacity: c.capacity,
-        active: !c.active,
-      })
-      return c.active ? `“${c.title}” is now closed for enrollment` : `“${c.title}” is now open for enrollment`
-    },
-    onSuccess: (message) => toast.success(message),
-    onError: (err) => toast.error(errorMessage(err)),
-    onSettled: () => {
-      setConfirm(null)
-      return queryClient.invalidateQueries()
-    },
-  })
-
-  const filtered = search !== '' || category !== ''
-
+  const [page, setPage] = useState(0)
+  const [open, setOpen] = useState<Open>(null)
+  const term = useDebounced(search.trim())
+  const filter = cleanFilter({ search: term, page, size: SIZE })
+  const list = useQuery({ queryKey: ['courses', 'admin', filter], queryFn: () => adminApi.courses(filter), placeholderData: (previous) => previous })
+  const close = () => setOpen(null)
   return (
     <>
-      <PageHeader
-        title="Courses"
-        subtitle="Create and manage the training catalogue."
-        actions={<Button onClick={() => setEditing('new')}>New course</Button>}
-      />
-
-      <div className="mb-6 flex flex-wrap gap-3">
-        <div className="min-w-56 flex-1">
-          <label htmlFor="search" className="sr-only">
-            Search courses
-          </label>
-          <input
-            id="search"
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by title or description"
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-          />
-        </div>
-        <div>
-          <label htmlFor="category" className="sr-only">
-            Filter by category
-          </label>
-          <select
-            id="category"
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm sm:w-auto"
-          >
-            <option value="">All categories</option>
-            {(categories.data ?? []).map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {courses.isPending ? (
-        <LoadingState label="Loading courses…" />
-      ) : courses.isError ? (
-        <ErrorState message={errorMessage(courses.error)} onRetry={() => courses.refetch()} />
-      ) : courses.data.length === 0 ? (
-        <EmptyState
-          title={filtered ? 'No courses match your filters' : 'No courses yet'}
-          action={!filtered && <Button onClick={() => setEditing('new')}>Create the first course</Button>}
+      <PageHeader title="Courses" subtitle="Create, change and close courses, and see who is on them." actions={<Button onClick={() => setOpen({ kind: 'form', course: null })}>New course</Button>} />
+      <div className="mb-5">
+        <SearchBox
+          label="Search courses"
+          value={search}
+          placeholder="Title or description"
+          onChange={(v) => {
+            setSearch(v)
+            setPage(0)
+          }}
         />
-      ) : (
+      </div>
+      {list.isLoading && <LoadingState label="Loading courses…" />}
+      {list.isError && <ErrorState message={errorMessage(list.error)} onRetry={() => void list.refetch()} />}
+      {list.data?.length === 0 && <EmptyState title="No courses match" />}
+      {list.data && list.data.length > 0 && (
         <ul className="space-y-3">
-          {courses.data.map((c) => (
-            <li key={c.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <CourseImage src={c.imageUrl} category={c.category} className="h-16 w-24 shrink-0 rounded-lg" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="font-semibold text-slate-900">{c.title}</h2>
-                    <Tag tone="green">{c.category}</Tag>
-                    {!c.active && <Tag>Closed</Tag>}
-                  </div>
-                  {c.description && <p className="mt-1 text-sm text-slate-600">{c.description}</p>}
+          {list.data.map((c) => (
+            <li key={c.id}>
+              <article className={`card flex flex-wrap items-center gap-4 p-4 ${c.active ? '' : 'bg-sunken'}`} aria-label={c.title}>
+                <CourseImage src={c.imageUrl} category={c.category} className="hidden size-20 shrink-0 rounded-md sm:grid" />
+                <div className="min-w-0 flex-1 basis-60">
+                  <h2 className="font-display text-lg font-semibold">
+                    {c.title}
+                    {!c.active && <span className="ml-2 font-sans text-sm font-semibold text-muted">(closed)</span>}
+                  </h2>
+                  <p className="text-sm text-muted">
+                    {c.category} · {datesText(c)}
+                  </p>
+                  <p className="text-sm">
+                    {seatsText(c)} · {plural(c.pendingCount, 'request')} pending
+                  </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="secondary" small onClick={() => setEditing(c)}>
+                  <Button compact onClick={() => setOpen({ kind: 'roster', course: c })} aria-label={`Roster: ${c.title}`}>
+                    Roster
+                  </Button>
+                  <Button compact variant="secondary" onClick={() => setOpen({ kind: 'form', course: c })} aria-label={`Edit: ${c.title}`}>
                     Edit
                   </Button>
-                  <Button variant="secondary" small onClick={() => setConfirm({ kind: 'toggle', course: c })}>
-                    {c.active ? 'Close' : 'Reopen'}
-                  </Button>
-                  <Button variant="danger" small onClick={() => setConfirm({ kind: 'delete', course: c })}>
-                    Delete
-                  </Button>
+                  {c.pendingCount + c.waitlistCount > 0 && (
+                    <Button compact variant="secondary" onClick={() => setOpen({ kind: 'reject', course: c })} aria-label={`Reject all: ${c.title}`}>
+                      Reject all
+                    </Button>
+                  )}
+                  {c.active && (
+                    <Button compact variant="secondary" onClick={() => setOpen({ kind: 'delete', course: c })} aria-label={`Delete: ${c.title}`}>
+                      Delete
+                    </Button>
+                  )}
                 </div>
-              </div>
-              <div className="mt-4 max-w-md">
-                <SeatBar approved={c.approvedCount} pending={c.pendingCount} capacity={c.capacity} />
-              </div>
-              {!c.active && c.pendingCount > 0 && (
-                <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                  <span>
-                    {c.pendingCount} pending request{c.pendingCount === 1 ? '' : 's'} can’t be approved while this
-                    course is closed.
-                  </span>
-                  <Button variant="secondary" small onClick={() => setConfirm({ kind: 'reject-pending', course: c })}>
-                    Reject them all
-                  </Button>
-                </div>
-              )}
+              </article>
             </li>
           ))}
         </ul>
       )}
-
-      {editing && <CourseFormModal course={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
-
-      {confirm && (
-        <ConfirmDialog
-          title={
-            confirm.kind === 'delete'
-              ? 'Delete this course?'
-              : confirm.kind === 'reject-pending'
-                ? 'Reject all pending requests?'
-                : confirm.course.active
-                  ? 'Close this course?'
-                  : 'Reopen this course?'
-          }
-          message={
-            confirm.kind === 'delete'
-              ? `“${confirm.course.title}” will be removed. If it already has enrollments it is closed instead, so the history is kept.`
-              : confirm.kind === 'reject-pending'
-                ? `All ${confirm.course.pendingCount} pending request(s) for “${confirm.course.title}” will be rejected. This cannot be undone.`
-                : confirm.course.active
-                  ? `Employees will no longer be able to request “${confirm.course.title}”. Pending requests stay until you decide them.`
-                  : `Employees will be able to request “${confirm.course.title}” again.`
-          }
-          confirmLabel={
-            confirm.kind === 'delete' ? 'Delete' : confirm.kind === 'reject-pending' ? 'Reject all' : confirm.course.active ? 'Close course' : 'Reopen course'
-          }
-          danger={confirm.kind !== 'toggle' || confirm.course.active}
-          loading={act.isPending}
-          onConfirm={() => act.mutate(confirm)}
-          onCancel={() => setConfirm(null)}
+      {list.data && <Pager page={page} onPage={setPage} count={list.data.length} size={SIZE} />}
+      {open?.kind === 'form' && <CourseForm course={open.course} onClose={close} />}
+      {open?.kind === 'roster' && <RosterDrawer course={open.course} onClose={close} />}
+      {open?.kind === 'delete' && (
+        <ConfirmDialog title={`Delete ${open.course.title}?`} action="Delete" danger run={() => adminApi.deleteCourse(open.course.id)} done="Done" onClose={close}>
+          A course nobody asked for is deleted. Otherwise it is closed, and every request still waiting is cancelled.
+        </ConfirmDialog>
+      )}
+      {open?.kind === 'reject' && (
+        <ReasonDialog
+          title={`Reject all: ${open.course.title}`}
+          intro="Every pending and waiting request is rejected with this reason."
+          action="Reject them all"
+          run={(reason) => adminApi.rejectPending(open.course.id, reason)}
+          done="Requests rejected"
+          onClose={close}
         />
       )}
     </>

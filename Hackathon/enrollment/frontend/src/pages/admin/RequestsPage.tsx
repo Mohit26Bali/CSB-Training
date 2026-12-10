@@ -1,138 +1,94 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import { adminApi } from '../../api/endpoints'
-import type { Course, Enrollment, EnrollmentStatus } from '../../api/types'
-import { useToast } from '../../components/Toast'
-import { Button, ConfirmDialog, EmptyState, ErrorState, formatDate, LoadingState, PageHeader, StatusBadge } from '../../components/ui'
+import type { Enrollment, EnrollmentStatus } from '../../api/types'
+import { HistoryDialog, RequestActions, RequestReason } from '../../components/Dialogs'
+import { Pager, SearchBox } from '../../components/parts'
+import { Button, EmptyState, ErrorState, LoadingState, PageHeader, Segmented, StatusBadge } from '../../components/ui'
+import { cleanFilter, formatDay } from '../../format'
+import { useDebounced } from '../../hooks'
 
-type Filter = EnrollmentStatus | 'ALL'
-
-const filters: { value: Filter; label: string }[] = [
+const SIZE = 10
+const TABS: { value: '' | EnrollmentStatus; label: string }[] = [
   { value: 'PENDING', label: 'Pending' },
+  { value: 'WAITLISTED', label: 'Waiting list' },
   { value: 'APPROVED', label: 'Approved' },
+  { value: 'COMPLETED', label: 'Completed' },
+  { value: 'ABSENT', label: 'Absent' },
   { value: 'REJECTED', label: 'Rejected' },
-  { value: 'ALL', label: 'All' },
+  { value: 'CANCELLED', label: 'Cancelled' },
+  { value: '', label: 'Everything' },
 ]
 
 export function RequestsPage() {
-  const toast = useToast()
-  const queryClient = useQueryClient()
-  const [filter, setFilter] = useState<Filter>('PENDING')
-  const [toReject, setToReject] = useState<Enrollment | null>(null)
-
-  const requests = useQuery({
-    queryKey: ['admin', 'enrollments', filter],
-    queryFn: () => adminApi.enrollments(filter === 'ALL' ? undefined : filter),
-  })
-  // Needed to show seats left beside each request and to stop approvals into full or closed courses.
-  const courses = useQuery({ queryKey: ['admin', 'courses', '', ''], queryFn: () => adminApi.courses({}) })
-  const courseById = new Map<number, Course>((courses.data ?? []).map((c) => [c.id, c]))
-
-  const decide = useMutation({
-    mutationFn: ({ id, approve }: { id: number; approve: boolean }) => (approve ? adminApi.approve(id) : adminApi.reject(id)),
-    onSuccess: (e) =>
-      toast.success(`${e.employeeName}’s request for “${e.courseTitle}” was ${e.status === 'APPROVED' ? 'approved' : 'rejected'}`),
-    onError: (err) => toast.error(errorMessage(err)),
-    onSettled: () => {
-      setToReject(null)
-      return queryClient.invalidateQueries()
-    },
-  })
-
-  const busyId = decide.isPending ? decide.variables?.id : undefined
-
+  const [params] = useSearchParams()
+  const [status, setStatus] = useState<'' | EnrollmentStatus>((params.get('status') as EnrollmentStatus | null) ?? 'PENDING')
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(0)
+  const [asking, setAsking] = useState<{ kind: 'reject' | 'remove'; enrollment: Enrollment } | null>(null)
+  const [history, setHistory] = useState<Enrollment | null>(null)
+  const term = useDebounced(search.trim())
+  const filter = cleanFilter({ status: status || undefined, search: term, page, size: SIZE })
+  const list = useQuery({ queryKey: ['enrollments', filter], queryFn: () => adminApi.enrollments(filter), placeholderData: (previous) => previous, refetchInterval: 30_000 })
   return (
     <>
-      <PageHeader title="Enrollment requests" subtitle="Approve or reject employee requests. Approvals use up seats." />
-
-      <div role="tablist" aria-label="Filter by status" className="mb-4 flex gap-1 overflow-x-auto">
-        {filters.map((f) => (
-          <button
-            key={f.value}
-            role="tab"
-            aria-selected={filter === f.value}
-            onClick={() => setFilter(f.value)}
-            className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${
-              filter === f.value ? 'bg-brand-700 text-white' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
-
-      {requests.isPending ? (
-        <LoadingState />
-      ) : requests.isError ? (
-        <ErrorState message={errorMessage(requests.error)} onRetry={() => requests.refetch()} />
-      ) : requests.data.length === 0 ? (
-        <EmptyState
-          title={filter === 'PENDING' ? 'No requests waiting' : 'Nothing to show'}
-          hint={filter === 'PENDING' ? 'New employee requests will appear here.' : undefined}
+      <PageHeader title="Requests" subtitle="Newest first. Approving never goes past a course's seats." />
+      <div className="mb-4 max-w-full overflow-x-auto border-b border-line">
+        <Segmented
+          label="Show"
+          value={status}
+          options={TABS}
+          onChange={(v) => {
+            setStatus(v)
+            setPage(0)
+          }}
         />
-      ) : (
+      </div>
+      <div className="mb-5">
+        <SearchBox
+          label="Search"
+          value={search}
+          placeholder="Employee or course"
+          onChange={(v) => {
+            setSearch(v)
+            setPage(0)
+          }}
+        />
+      </div>
+      {list.isLoading && <LoadingState label="Loading requests…" />}
+      {list.isError && <ErrorState message={errorMessage(list.error)} onRetry={() => void list.refetch()} />}
+      {list.data?.length === 0 && <EmptyState title="Nothing here" hint="No requests in this list." />}
+      {list.data && list.data.length > 0 && (
         <ul className="space-y-3">
-          {requests.data.map((e) => {
-            const course = courseById.get(e.courseId)
-            const full = course ? course.approvedCount >= course.capacity : false
-            const closed = course ? !course.active : false
-            const blocked = full ? 'Course is full' : closed ? 'Course is closed' : null
-            return (
-              <li
-                key={e.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
-              >
-                <div className="min-w-0">
-                  <p className="font-medium text-slate-900">
-                    {e.employeeName} <span className="font-normal text-slate-500">· {e.employeeUsername}</span>
+          {list.data.map((e) => (
+            <li key={e.id}>
+              <article className="card flex flex-wrap items-center gap-3 p-4" aria-label={`${e.employeeName}, ${e.courseTitle}`}>
+                <div className="min-w-0 flex-1 basis-60">
+                  <h2 className="font-semibold">{e.employeeName}</h2>
+                  <p>{e.courseTitle}</p>
+                  <p className="text-sm text-muted">
+                    Asked {formatDay(e.requestedAt)}
+                    {e.waitlistPosition && ` · number ${e.waitlistPosition} in line`}
                   </p>
-                  <p className="text-sm text-slate-600">{e.courseTitle}</p>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Requested {formatDate(e.requestedAt)}
-                    {e.decidedBy && ` · ${e.status === 'APPROVED' ? 'Approved' : 'Rejected'} by ${e.decidedBy} on ${formatDate(e.decidedAt)}`}
-                  </p>
+                  {e.reason && <p className="text-sm">Reason: {e.reason}</p>}
                 </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  {course && e.status === 'PENDING' && (
-                    <span className={`text-xs ${blocked ? 'font-medium text-rose-700' : 'text-slate-500'}`}>
-                      {blocked ?? `${course.capacity - course.approvedCount} of ${course.capacity} seats left`}
-                    </span>
-                  )}
-                  <StatusBadge status={e.status} />
-                  {e.status === 'PENDING' && (
-                    <>
-                      <Button
-                        small
-                        disabled={blocked !== null}
-                        loading={busyId === e.id && decide.variables?.approve === true}
-                        onClick={() => decide.mutate({ id: e.id, approve: true })}
-                      >
-                        Approve
-                      </Button>
-                      <Button variant="secondary" small disabled={busyId === e.id} onClick={() => setToReject(e)}>
-                        Reject
-                      </Button>
-                    </>
-                  )}
+                <StatusBadge status={e.status} />
+                <div className="flex flex-wrap gap-2">
+                  <RequestActions enrollment={e} onAsk={setAsking} />
+                  <Button variant="secondary" compact onClick={() => setHistory(e)} aria-label={`History: ${e.employeeName}, ${e.courseTitle}`}>
+                    History
+                  </Button>
                 </div>
-              </li>
-            )
-          })}
+              </article>
+            </li>
+          ))}
         </ul>
       )}
-
-      {toReject && (
-        <ConfirmDialog
-          title="Reject this request?"
-          message={`${toReject.employeeName}’s request for “${toReject.courseTitle}” will be rejected. Rejected requests are final.`}
-          confirmLabel="Reject request"
-          danger
-          loading={decide.isPending}
-          onConfirm={() => decide.mutate({ id: toReject.id, approve: false })}
-          onCancel={() => setToReject(null)}
-        />
-      )}
+      {list.data && <Pager page={page} onPage={setPage} count={list.data.length} size={SIZE} />}
+      {asking && <RequestReason asking={asking} onClose={() => setAsking(null)} />}
+      {history && <HistoryDialog enrollment={history} admin onClose={() => setHistory(null)} />}
     </>
   )
 }
