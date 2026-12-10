@@ -28,6 +28,7 @@ import com.hackathon.complaints.repo.UserRepository;
  * are mostly rated. aarav.sharma has one complaint in each state. Idempotent: users only when missing, complaints only when none exist.
  */
 @Component
+@org.springframework.core.annotation.Order(10)
 @ConditionalOnProperty(name = "app.seed.enabled", havingValue = "true")
 public class DataInitializer implements CommandLineRunner {
 
@@ -82,8 +83,10 @@ public class DataInitializer implements CommandLineRunner {
     private final ComplaintRepository complaints;
     private final ComplaintEventRepository events;
     private final PasswordEncoder encoder;
+    private final java.time.Clock clock;
 
-    public DataInitializer(UserRepository users, ComplaintRepository complaints, ComplaintEventRepository events, PasswordEncoder encoder) {
+    public DataInitializer(UserRepository users, ComplaintRepository complaints, ComplaintEventRepository events, PasswordEncoder encoder, java.time.Clock clock) {
+        this.clock = clock;
         this.users = users;
         this.complaints = complaints;
         this.events = events;
@@ -113,17 +116,19 @@ public class DataInitializer implements CommandLineRunner {
 
     private void seedComplaints() {
         Random random = new Random(17);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         List<User> customers = CUSTOMERS.stream().map(c -> users.findByUsername(c[0]).orElseThrow()).toList();
         List<User> agents = AGENTS.stream().map(a -> users.findByUsername(a[0]).orElseThrow()).toList();
 
-        // 6 open, 8 in progress, 8 resolved, 14 closed; aarav gets indexes 0, 6, 14, 22
+        // 6 open, 8 in progress, 8 resolved, 14 closed, 2 waiting for the customer, 1 withdrawn; aarav gets indexes 0, 6, 14, 22, 36
         List<ComplaintStatus> plan = new ArrayList<>();
         for (int i = 0; i < 6; i++) plan.add(ComplaintStatus.OPEN);
         for (int i = 0; i < 8; i++) plan.add(ComplaintStatus.IN_PROGRESS);
         for (int i = 0; i < 8; i++) plan.add(ComplaintStatus.RESOLVED);
         for (int i = 0; i < 14; i++) plan.add(ComplaintStatus.CLOSED);
-        List<Integer> aaravAt = List.of(0, 6, 14, 22);
+        for (int i = 0; i < 2; i++) plan.add(ComplaintStatus.WAITING_ON_CUSTOMER);
+        plan.add(ComplaintStatus.WITHDRAWN);
+        List<Integer> aaravAt = List.of(0, 6, 14, 22, 36);
         int[] openAgesHours = { 5, 20, 52, 80, 3, 120 };
 
         List<ComplaintEvent> timeline = new ArrayList<>();
@@ -137,22 +142,25 @@ public class DataInitializer implements CommandLineRunner {
                 case IN_PROGRESS -> now.minusHours(10 + random.nextInt(100));
                 case RESOLVED -> now.minusDays(2 + random.nextInt(8));
                 case CLOSED -> now.minusDays(12 + random.nextInt(60));
+                case WAITING_ON_CUSTOMER -> now.minusHours(20 + random.nextInt(40));
+                case WITHDRAWN -> now.minusDays(4);
             };
             User agent = agents.get(random.nextInt(agents.size()));
             LocalDateTime resolved = status == ComplaintStatus.RESOLVED || status == ComplaintStatus.CLOSED
                     ? filed.plusHours(6 + random.nextInt(70)) : null;
-            LocalDateTime closed = status == ComplaintStatus.CLOSED ? resolved.plusDays(1 + random.nextInt(4)) : null;
+            LocalDateTime closed = status == ComplaintStatus.CLOSED ? resolved.plusDays(1 + random.nextInt(4))
+                    : status == ComplaintStatus.WITHDRAWN ? filed.plusHours(3) : null;
             c.forceState(status, filed, resolved, closed, resolved == null ? null : (String) issue[4]);
-            if (status != ComplaintStatus.OPEN) {
-                c.assignTo(agent);
+            if (status != ComplaintStatus.OPEN && status != ComplaintStatus.WITHDRAWN) {
+                c.assignTo(agent, filed.plusMinutes(35));
                 c.forceState(status, filed, resolved, closed, resolved == null ? null : (String) issue[4]);
             }
             if (i != 14 && ((status == ComplaintStatus.CLOSED && random.nextInt(10) < 8) || (status == ComplaintStatus.RESOLVED && random.nextInt(2) == 0))) { // aarav's resolved one stays unrated, so rating can be tried
-                c.rate(3 + random.nextInt(3), FEEDBACK.get(random.nextInt(FEEDBACK.size())));
+                c.rate(3 + random.nextInt(3), FEEDBACK.get(random.nextInt(FEEDBACK.size())), resolved.plusHours(3));
             }
             Complaint saved = complaints.save(c);
             timeline.add(at(new ComplaintEvent(saved, customer, EventType.FILED, ComplaintStatus.OPEN, null), filed));
-            if (status != ComplaintStatus.OPEN) {
+            if (status != ComplaintStatus.OPEN && status != ComplaintStatus.WITHDRAWN) {
                 timeline.add(at(new ComplaintEvent(saved, agent, EventType.ASSIGNED, null, "Assigned to " + agent.getFullname()), filed.plusMinutes(35)));
                 timeline.add(at(new ComplaintEvent(saved, agent, EventType.STATUS_CHANGED, ComplaintStatus.IN_PROGRESS,
                         OPENING_NOTES.get(random.nextInt(OPENING_NOTES.size()))), filed.plusMinutes(50)));
@@ -160,8 +168,15 @@ public class DataInitializer implements CommandLineRunner {
             if (resolved != null) {
                 timeline.add(at(new ComplaintEvent(saved, agent, EventType.STATUS_CHANGED, ComplaintStatus.RESOLVED, (String) issue[4]), resolved));
             }
-            if (closed != null) {
+            if (status == ComplaintStatus.CLOSED) {
                 timeline.add(at(new ComplaintEvent(saved, agent, EventType.STATUS_CHANGED, ComplaintStatus.CLOSED, null), closed));
+            }
+            if (status == ComplaintStatus.WAITING_ON_CUSTOMER) {
+                timeline.add(at(new ComplaintEvent(saved, agent, EventType.STATUS_CHANGED, ComplaintStatus.WAITING_ON_CUSTOMER,
+                        "Could you send us the order number and a photo, please?"), filed.plusHours(2)));
+            }
+            if (status == ComplaintStatus.WITHDRAWN) {
+                timeline.add(at(new ComplaintEvent(saved, customer, EventType.STATUS_CHANGED, ComplaintStatus.WITHDRAWN, "Sorted out in the shop"), closed));
             }
             if (saved.getRating() != null) {
                 timeline.add(at(new ComplaintEvent(saved, customer, EventType.FEEDBACK, null, saved.getRating() + " of 5: " + saved.getFeedback()),

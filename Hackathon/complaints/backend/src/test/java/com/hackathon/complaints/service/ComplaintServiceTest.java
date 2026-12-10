@@ -169,7 +169,7 @@ class ComplaintServiceTest {
         ComplaintResponse again = status(c.id(), "in_progress", "Replacement also wrong");
         assertNull(again.resolvedAt());
         status(c.id(), "resolved", "Correct item sent");
-        ComplaintResponse closed = status(c.id(), "closed", null);
+        ComplaintResponse closed = status(c.id(), "closed", "Confirmed by phone");
         assertEquals(List.of(), closed.allowedNext());
         InvalidStatusException ex = assertThrows(InvalidStatusException.class, () -> status(c.id(), "in_progress", null));
         assertTrue(ex.getMessage().contains("cannot be reopened"));
@@ -182,7 +182,8 @@ class ComplaintServiceTest {
         loginAs("agent1", Role.SUPPORT_AGENT);
         service.assign(c.id(), "agent2", "agent1");
         status(c.id(), "in_progress", "Checking");
-        status(c.id(), "resolved", "Fixed");
+        loginAs("agent1", Role.SUPPORT_AGENT);
+        service.updateStatus(c.id(), "resolved", "Fixed", true, "agent1");
         ComplaintDetail detail = service.detail(c.id(), "agent1", true);
         assertEquals(List.of("FILED", "ASSIGNED", "STATUS_CHANGED", "STATUS_CHANGED"), detail.timeline().stream().map(e -> e.type()).toList());
         assertEquals("Assigned to Agent Two", detail.timeline().get(1).note());
@@ -314,7 +315,7 @@ class ComplaintServiceTest {
                 try {
                     service.updateStatus(c.id(), "resolved", "Fixed by " + agent, agent);
                     return true;
-                } catch (InvalidStatusException ex) {
+                } catch (InvalidStatusException | ConflictException ex) {
                     return false;
                 } finally {
                     SecurityContextHolder.clearContext();

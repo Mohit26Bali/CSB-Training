@@ -144,7 +144,7 @@ class ApiSecurityTest {
         mvc.perform(post("/api/complaints/" + id + "/feedback").header("Authorization", customer).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"rating\":1}")).andExpect(status().isConflict());
 
-        move(id, agent, "{\"status\":\"CLOSED\"}");
+        move(id, agent, "{\"status\":\"CLOSED\",\"note\":\"Confirmed by phone\"}");
         mvc.perform(put("/api/agent/complaints/" + id + "/status").header("Authorization", agent).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"IN_PROGRESS\"}")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("cannot be reopened")));
