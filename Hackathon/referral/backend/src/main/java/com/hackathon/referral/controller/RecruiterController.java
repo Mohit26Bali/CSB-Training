@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.hackathon.referral.dto.JobRequest;
 import com.hackathon.referral.dto.JobResponse;
 import com.hackathon.referral.dto.RecruiterDashboard;
+import com.hackathon.referral.dto.ReferralDetail;
 import com.hackathon.referral.dto.ReferralResponse;
 import com.hackathon.referral.dto.StatusUpdateRequest;
 import com.hackathon.referral.entity.JobStatus;
@@ -39,8 +40,9 @@ public class RecruiterController {
     }
 
     @GetMapping("/jobs")
-    public List<JobResponse> jobs(@RequestParam(required = false) JobStatus status) {
-        return jobs.listAll(status);
+    public List<JobResponse> jobs(@RequestParam(required = false) JobStatus status, @RequestParam(required = false) String search,
+                                  @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
+        return jobs.listAll(status, search, page, size);
     }
 
     @PostMapping("/jobs")
@@ -66,14 +68,25 @@ public class RecruiterController {
     @GetMapping("/referrals")
     public List<ReferralResponse> referrals(@RequestParam(required = false) Long jobId,
                                             @RequestParam(required = false) ReferralStatus status,
-                                            @RequestParam(required = false) String search) {
-        return referrals.list(jobId, status, search);
+                                            @RequestParam(required = false) String search,
+                                            @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
+        return referrals.list(jobId, status, search, page, size);
+    }
+
+    @GetMapping("/referrals/{id}")
+    public ReferralDetail referral(@PathVariable Long id) {
+        return referrals.anyReferral(id);
+    }
+
+    @GetMapping("/referrals/{id}/resume")
+    public ResponseEntity<byte[]> resume(@PathVariable Long id) {
+        return Pdf.of(referrals.anyResume(id));
     }
 
     @PutMapping("/referrals/{id}/status")
     public ReferralResponse updateStatus(@PathVariable Long id, @Valid @RequestBody StatusUpdateRequest body,
                                          Authentication authentication) {
-        return referrals.updateStatus(id, authentication.getName(), body.status(), body.note());
+        return referrals.updateStatus(id, authentication.getName(), body.status(), body.note(), body.privateNote());
     }
 
     @GetMapping("/dashboard")

@@ -65,7 +65,7 @@ class ApiSecurityTest {
     }
 
     private String referralJson(long job, String name, String email) {
-        return String.format("{\"jobId\":%d,\"candidateName\":\"%s\",\"candidateEmail\":\"%s\",\"notes\":\"Great\"}", job, name, email);
+        return String.format("{\"jobId\":%d,\"candidateName\":\"%s\",\"candidateEmail\":\"%s\",\"notes\":\"Great\",\"candidateConsent\":true}", job, name, email);
     }
 
     private long refer(String token, long job, String name, String email) throws Exception {
@@ -144,7 +144,7 @@ class ApiSecurityTest {
         mvc.perform(get("/api/recruiter/referrals?status=SCREENING").header("Authorization", recruiter))
                 .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].referrerName").value("Emp"));
         mvc.perform(get("/api/recruiter/dashboard").header("Authorization", recruiter))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.totalReferrals").value(1)).andExpect(jsonPath("$.byStatus.length()").value(5));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalReferrals").value(1)).andExpect(jsonPath("$.byStatus.length()").value(6));
     }
 
     @Test

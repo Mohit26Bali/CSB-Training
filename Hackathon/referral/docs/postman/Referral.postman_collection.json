@@ -301,7 +301,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"title\": \"Postman Engineer {{runId}}\",\n  \"department\": \"Quality\",\n  \"location\": \"Remote\",\n  \"description\": \"Created by the Postman run\",\n  \"skills\": [\n    \"Postman\",\n    \"Testing\",\n    \"postman\"\n  ]\n}",
+              "raw": "{\n  \"openings\": 2,\n  \"title\": \"Postman Engineer {{runId}}\",\n  \"department\": \"Quality\",\n  \"location\": \"Remote\",\n  \"description\": \"Created by the Postman run\",\n  \"skills\": [\n    \"Postman\",\n    \"Testing\",\n    \"postman\"\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -455,7 +455,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jobId\": \"{{jobId}}\",\n  \"candidateName\": \"Asha Rao\",\n  \"candidateEmail\": \"{{emailA}}\",\n  \"notes\": \"Great fit\"\n}",
+              "raw": "{\n  \"candidateConsent\": true,\n  \"jobId\": \"{{jobId}}\",\n  \"candidateName\": \"Asha Rao\",\n  \"candidateEmail\": \"{{emailA}}\",\n  \"notes\": \"Great fit\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -726,7 +726,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jobId\": \"{{jobId}}\",\n  \"candidateName\": \"Asha Rao\",\n  \"candidateEmail\": \"{{emailA}}\",\n  \"notes\": \"Great fit\"\n}",
+              "raw": "{\n  \"candidateConsent\": true,\n  \"jobId\": \"{{jobId}}\",\n  \"candidateName\": \"Asha Rao\",\n  \"candidateEmail\": \"{{emailA}}\",\n  \"notes\": \"Great fit\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -781,7 +781,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jobId\": \"{{jobId}}\",\n  \"candidateName\": \"Asha Rao\",\n  \"candidateEmail\": \"{{emailA}}\",\n  \"notes\": \"Great fit\"\n}",
+              "raw": "{\n  \"candidateConsent\": true,\n  \"jobId\": \"{{jobId}}\",\n  \"candidateName\": \"Asha Rao\",\n  \"candidateEmail\": \"{{emailA}}\",\n  \"notes\": \"Great fit\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -834,7 +834,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jobId\": \"{{jobId}}\",\n  \"candidateName\": \"Asha Rao\",\n  \"candidateEmail\": \"ASHA.{{runId}}@EXAMPLE.COM\",\n  \"notes\": \"Great fit\"\n}",
+              "raw": "{\n  \"candidateConsent\": true,\n  \"jobId\": \"{{jobId}}\",\n  \"candidateName\": \"Asha Rao\",\n  \"candidateEmail\": \"ASHA.{{runId}}@EXAMPLE.COM\",\n  \"notes\": \"Great fit\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -939,7 +939,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jobId\": \"{{jobId}}\",\n  \"candidateName\": \"Asha Rao\",\n  \"candidateEmail\": \"nope\",\n  \"notes\": \"Great fit\",\n  \"candidatePhone\": \"abc\",\n  \"resumeUrl\": \"ftp://x\"\n}",
+              "raw": "{\n  \"candidateConsent\": true,\n  \"jobId\": \"{{jobId}}\",\n  \"candidateName\": \"Asha Rao\",\n  \"candidateEmail\": \"nope\",\n  \"notes\": \"Great fit\",\n  \"candidatePhone\": \"abc\",\n  \"resumeUrl\": \"ftp://x\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -992,7 +992,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jobId\": 999999,\n  \"candidateName\": \"Asha Rao\",\n  \"candidateEmail\": \"{{emailA}}\",\n  \"notes\": \"Great fit\"\n}",
+              "raw": "{\n  \"candidateConsent\": true,\n  \"jobId\": 999999,\n  \"candidateName\": \"Asha Rao\",\n  \"candidateEmail\": \"{{emailA}}\",\n  \"notes\": \"Great fit\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1045,7 +1045,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jobId\": \"{{jobId}}\",\n  \"candidateName\": \"Bala Menon\",\n  \"candidateEmail\": \"{{emailB}}\",\n  \"notes\": \"Great fit\",\n  \"candidatePhone\": \"+91 98765 43210\",\n  \"resumeUrl\": \"https://example.com/bala.pdf\"\n}",
+              "raw": "{\n  \"candidateConsent\": true,\n  \"jobId\": \"{{jobId}}\",\n  \"candidateName\": \"Bala Menon\",\n  \"candidateEmail\": \"{{emailB}}\",\n  \"notes\": \"Great fit\",\n  \"candidatePhone\": \"+91 98765 43210\",\n  \"resumeUrl\": \"https://example.com/bala.pdf\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1981,7 +1981,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jobId\": \"{{jobId}}\",\n  \"candidateName\": \"Chitra Nair\",\n  \"candidateEmail\": \"{{emailC}}\",\n  \"notes\": \"Great fit\"\n}",
+              "raw": "{\n  \"candidateConsent\": true,\n  \"jobId\": \"{{jobId}}\",\n  \"candidateName\": \"Chitra Nair\",\n  \"candidateEmail\": \"{{emailC}}\",\n  \"notes\": \"Great fit\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2129,7 +2129,7 @@
                   "pm.test(\"Totals and per-job rows\", () => {",
                   "  const d = pm.response.json();",
                   "  pm.expect(d).to.include.keys(\"openJobs\", \"totalReferrals\", \"hires\", \"byStatus\", \"byJob\");",
-                  "  pm.expect(d.byStatus.length).to.eql(5);",
+                  "  pm.expect(d.byStatus.length).to.eql(6);",
                   "  const j = d.byJob.find(x => x.jobId == pm.collectionVariables.get(\"jobId\"));",
                   "  pm.expect(j.total).to.eql(2); pm.expect(j.selected).to.eql(1); pm.expect(j.rejected).to.eql(1);",
                   "});"
@@ -2392,7 +2392,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jobId\": \"{{jobId}}\",\n  \"candidateName\": \"Asha Rao\",\n  \"candidateEmail\": \"{{emailA}}\",\n  \"notes\": \"Great fit\"\n}",
+              "raw": "{\n  \"candidateConsent\": true,\n  \"jobId\": \"{{jobId}}\",\n  \"candidateName\": \"Asha Rao\",\n  \"candidateEmail\": \"{{emailA}}\",\n  \"notes\": \"Great fit\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2446,6 +2446,715 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "8. Notes, history, withdrawing and openings",
+      "item": [
+        {
+          "name": "Health is public",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "health"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{employeeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Has a request id\", () => pm.response.to.have.header(\"X-Request-Id\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create a job with one opening",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/recruiter/jobs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "recruiter",
+                "jobs"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{recruiterToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"title\":\"Postman Analyst {{runId}}\",\"department\":\"Quality\",\"location\":\"Remote\",\"description\":\"One opening\",\"skills\":[\"SQL\"]}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set(\"job2Id\", pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Publish it",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/recruiter/jobs/{{job2Id}}/publish",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "recruiter",
+                "jobs",
+                "{{job2Id}}",
+                "publish"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{recruiterToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Consent is required",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/referrals",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "referrals"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{employeeToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jobId\": {{job2Id}},\n  \"candidateName\": \"Dev Rao\",\n  \"candidateEmail\": \"dev.{{runId}}@example.com\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Names the field\", () => pm.expect(pm.response.json().fieldErrors).to.have.property(\"candidateConsent\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/referrals",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "referrals"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{employeeToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jobId\": {{job2Id}},\n  \"candidateName\": \"Dev Rao\",\n  \"candidateEmail\": \"dev.{{runId}}@example.com\",\n  \"candidateConsent\": true\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set(\"ref2Id\", pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Withdraw",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/referrals/{{ref2Id}}/withdraw",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "referrals",
+                "{{ref2Id}}",
+                "withdraw"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{employeeToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"reason\":\"Not available yet\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Now WITHDRAWN\", () => pm.expect(pm.response.json().status).to.eql(\"WITHDRAWN\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refer again after withdrawing",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/referrals",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "referrals"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{employeeToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jobId\": {{job2Id}},\n  \"candidateName\": \"Dev Rao\",\n  \"candidateEmail\": \"dev.{{runId}}@example.com\",\n  \"candidateConsent\": true\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Same record\", () => pm.expect(pm.response.json().id).to.eql(Number(pm.collectionVariables.get(\"ref2Id\"))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A rejection needs a message",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/recruiter/referrals/{{ref2Id}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "recruiter",
+                "referrals",
+                "{{ref2Id}}",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{recruiterToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"status\":\"REJECTED\",\"privateNote\":\"x\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Names the field\", () => pm.expect(pm.response.json().fieldErrors).to.have.property(\"note\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Screen with a private note",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/recruiter/referrals/{{ref2Id}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "recruiter",
+                "referrals",
+                "{{ref2Id}}",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{recruiterToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"status\":\"SCREENING\",\"note\":\"Call booked\",\"privateNote\":\"Check notice period\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "The referrer does not see the private note",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/referrals/{{ref2Id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "referrals",
+                "{{ref2Id}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{employeeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"No private note\", () => pm.expect(pm.response.text()).to.not.include(\"notice period\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "The recruiter does",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/recruiter/referrals/{{ref2Id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "recruiter",
+                "referrals",
+                "{{ref2Id}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{recruiterToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Private note\", () => pm.expect(pm.response.text()).to.include(\"notice period\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Interview",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/recruiter/referrals/{{ref2Id}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "recruiter",
+                "referrals",
+                "{{ref2Id}}",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{recruiterToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"status\":\"INTERVIEW\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Select the last opening",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/recruiter/referrals/{{ref2Id}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "recruiter",
+                "referrals",
+                "{{ref2Id}}",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{recruiterToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"status\":\"SELECTED\",\"note\":\"Offer sent\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "The job closed itself",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/recruiter/jobs?status=CLOSED&search=Analyst {{runId}}&page=0&size=5",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "recruiter",
+                "jobs"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "CLOSED"
+                },
+                {
+                  "key": "search",
+                  "value": "Analyst {{runId}}"
+                },
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "5"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{recruiterToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Filled\", () => pm.expect(pm.response.json()[0].hired).to.eql(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My counts per status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/referrals/my/summary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "referrals",
+                "my",
+                "summary"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{employeeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Six rows\", () => pm.expect(pm.response.json().length).to.eql(6));"
                 ]
               }
             }

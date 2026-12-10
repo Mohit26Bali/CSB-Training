@@ -5,6 +5,9 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -39,6 +42,7 @@ public class Job {
     private String skills;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 10)
     private JobStatus status = JobStatus.DRAFT;
 
@@ -49,6 +53,10 @@ public class Job {
     private LocalDateTime createdAt = LocalDateTime.now();
 
     private LocalDateTime publishedAt;
+
+    /** How many people are to be hired. The job closes by itself once that many referrals are selected. */
+    @Column(nullable = false, columnDefinition = "int default 1")
+    private int openings = 1;
 
     protected Job() {
     }
@@ -71,9 +79,21 @@ public class Job {
         this.skills = String.join(",", skills);
     }
 
+    public int getOpenings() {
+        return openings;
+    }
+
+    public void setOpenings(int openings) {
+        this.openings = openings;
+    }
+
     public void publish() {
+        publish(LocalDateTime.now());
+    }
+
+    public void publish(LocalDateTime now) {
         this.status = JobStatus.PUBLISHED;
-        this.publishedAt = LocalDateTime.now();
+        this.publishedAt = now;
     }
 
     public void close() {

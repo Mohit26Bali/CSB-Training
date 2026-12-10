@@ -29,6 +29,7 @@ import com.hackathon.referral.repo.UserRepository;
  * Idempotent: existing users are left alone, jobs and referrals are only created when there are none.
  */
 @Component
+@org.springframework.core.annotation.Order(10)
 @ConditionalOnProperty(name = "app.seed.enabled", havingValue = "true")
 public class DataInitializer implements CommandLineRunner {
 
@@ -116,8 +117,10 @@ public class DataInitializer implements CommandLineRunner {
     private final JobRepository jobs;
     private final ReferralRepository referrals;
     private final PasswordEncoder encoder;
+    private final java.time.Clock clock;
 
-    public DataInitializer(UserRepository users, JobRepository jobs, ReferralRepository referrals, PasswordEncoder encoder) {
+    public DataInitializer(UserRepository users, JobRepository jobs, ReferralRepository referrals, PasswordEncoder encoder, java.time.Clock clock) {
+        this.clock = clock;
         this.users = users;
         this.jobs = jobs;
         this.referrals = referrals;
@@ -146,7 +149,7 @@ public class DataInitializer implements CommandLineRunner {
     @SuppressWarnings("unchecked")
     private List<Job> seedJobs() {
         Random random = new Random(9);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         List<Job> result = new ArrayList<>();
         for (Object[] row : JOBS) {
             Job job = new Job((String) row[0], (String) row[1], (String) row[2], (String) row[3], (List<String>) row[4],
@@ -167,7 +170,7 @@ public class DataInitializer implements CommandLineRunner {
 
     private void seedReferrals(List<Job> seeded) {
         Random random = new Random(3);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         List<Job> withReferrals = seeded.stream().filter(j -> j.getStatus() != JobStatus.DRAFT).toList();
         List<User> employees = EMPLOYEES.stream().map(e -> users.findByUsername(e[0]).orElseThrow()).toList();
         List<String> recruiters = RECRUITERS.stream().map(r -> r[0]).toList();
@@ -215,5 +218,17 @@ public class DataInitializer implements CommandLineRunner {
             toSave.add(r);
         }
         referrals.saveAll(toSave);
+
+        // as many openings as have been filled, plus one for a job still open
+
+        for (Job job : seeded) {
+
+            int hired = (int) toSave.stream().filter(x -> x.getJob() == job && x.getStatus() == ReferralStatus.SELECTED).count();
+
+            job.setOpenings(Math.max(1, hired + (job.getStatus() == JobStatus.PUBLISHED ? 1 : 0)));
+
+        }
+
+        jobs.saveAll(seeded);
     }
 }

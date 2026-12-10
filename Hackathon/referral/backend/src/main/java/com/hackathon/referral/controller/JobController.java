@@ -22,8 +22,9 @@ public class JobController {
     }
 
     @GetMapping
-    public List<JobResponse> open(@RequestParam(required = false) String search, @RequestParam(required = false) String skill) {
-        return service.listOpen(search, skill);
+    public List<JobResponse> open(@RequestParam(required = false) String search, @RequestParam(required = false) String skill,
+                                  @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
+        return service.listOpen(search, skill, page, size);
     }
 
     @GetMapping("/skills")

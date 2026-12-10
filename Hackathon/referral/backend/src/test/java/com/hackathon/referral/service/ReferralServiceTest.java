@@ -89,7 +89,7 @@ class ReferralServiceTest {
     }
 
     private ReferralRequest request(Job job, String name, String email) {
-        return new ReferralRequest(job.getId(), name, email, null, null, "Strong candidate");
+        return new ReferralRequest(job.getId(), name, email, null, null, "Strong candidate", true);
     }
 
     private ReferralResponse refer(String employee, Job job, String name, String email) {
@@ -115,7 +115,7 @@ class ReferralServiceTest {
         assertThrows(BusinessRuleException.class, () -> refer("emp1", closed, "A", "a@x.com"));
         assertEquals("jobId", assertThrows(FieldValidationException.class, () -> {
             loginAs("emp1", Role.EMPLOYEE);
-            referralService.refer("emp1", new ReferralRequest(999_999L, "A", "a@x.com", null, null, null));
+            referralService.refer("emp1", new ReferralRequest(999_999L, "A", "a@x.com", null, null, null, true));
         }).getField());
     }
 
@@ -195,10 +195,10 @@ class ReferralServiceTest {
 
         assertEquals("REJECTED", referralService.updateStatus(a.id(), "rec", "REJECTED", "Not a fit").status());
         referralService.updateStatus(b.id(), "rec", "SCREENING", null);
-        assertEquals("REJECTED", referralService.updateStatus(b.id(), "rec", "REJECTED", null).status());
+        assertEquals("REJECTED", referralService.updateStatus(b.id(), "rec", "REJECTED", "No longer hiring for it").status());
         referralService.updateStatus(c.id(), "rec", "SCREENING", null);
         referralService.updateStatus(c.id(), "rec", "INTERVIEW", null);
-        assertEquals("REJECTED", referralService.updateStatus(c.id(), "rec", "REJECTED", null).status());
+        assertEquals("REJECTED", referralService.updateStatus(c.id(), "rec", "REJECTED", "Weak interview").status());
 
         assertThrows(InvalidStatusException.class, () -> referralService.updateStatus(a.id(), "rec", "SCREENING", null));
         assertEquals(List.of(), referralService.list(null, ReferralStatus.REJECTED, "asha").get(0).allowedNext());
@@ -286,7 +286,7 @@ class ReferralServiceTest {
         refer("emp2", other, "Chitra", "chitra@example.com");
         loginAs("rec", Role.RECRUITER);
         referralService.updateStatus(a.id(), "rec", "SCREENING", null);
-        referralService.updateStatus(b.id(), "rec", "REJECTED", null);
+        referralService.updateStatus(b.id(), "rec", "REJECTED", "Not a fit");
 
         assertEquals(3, referralService.list(null, null, null).size());
         assertEquals(2, referralService.list(open.getId(), null, null).size());
@@ -298,7 +298,7 @@ class ReferralServiceTest {
         assertEquals(3, d.totalReferrals());
         assertEquals(0, d.hires());
         assertEquals(2, d.openJobs(), "two jobs are published; the draft and the closed one are not open");
-        assertEquals(5, d.byStatus().size());
+        assertEquals(6, d.byStatus().size());
         assertEquals(1, d.byStatus().stream().filter(s -> s.status().equals("REJECTED")).findFirst().orElseThrow().count());
         assertEquals(2, d.byJob().stream().filter(j -> j.jobId().equals(open.getId())).findFirst().orElseThrow().total());
     }

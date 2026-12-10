@@ -2,6 +2,9 @@ package com.hackathon.referral.entity;
 
 import java.time.LocalDateTime;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -49,6 +52,7 @@ public class Referral {
     private String notes;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 10)
     private ReferralStatus status = ReferralStatus.SUBMITTED;
 
@@ -61,6 +65,13 @@ public class Referral {
 
     @Column(length = 255)
     private String statusNote;
+
+    /** When the referrer confirmed that the candidate agreed. Empty for referrals made before this was asked. */
+    private LocalDateTime consentAt;
+
+    /** The name of the uploaded resume, if any; the file itself is in resume_files. */
+    @Column(length = 120)
+    private String resumeFileName;
 
     protected Referral() {
     }
@@ -77,10 +88,46 @@ public class Referral {
     }
 
     public void moveTo(ReferralStatus next, String recruiter, String note) {
+        moveTo(next, recruiter, note, LocalDateTime.now());
+    }
+
+    /** The note is the message shown to the referrer. Private notes live only in the history. */
+    public void moveTo(ReferralStatus next, String actor, String note, LocalDateTime now) {
         this.status = next;
-        this.updatedBy = recruiter;
-        this.updatedAt = LocalDateTime.now();
+        this.updatedBy = actor;
+        this.updatedAt = now;
         this.statusNote = note;
+    }
+
+    /** A withdrawn referral starts again, possibly from another employee. */
+    public void restart(User referrer, String candidateName, String candidatePhone, String resumeUrl, String notes, LocalDateTime now) {
+        this.referrer = referrer;
+        this.candidateName = candidateName;
+        this.candidatePhone = candidatePhone;
+        this.resumeUrl = resumeUrl;
+        this.notes = notes;
+        this.status = ReferralStatus.SUBMITTED;
+        this.submittedAt = now;
+        this.updatedBy = null;
+        this.updatedAt = null;
+        this.statusNote = null;
+        this.resumeFileName = null;
+    }
+
+    public LocalDateTime getConsentAt() {
+        return consentAt;
+    }
+
+    public void setConsentAt(LocalDateTime consentAt) {
+        this.consentAt = consentAt;
+    }
+
+    public String getResumeFileName() {
+        return resumeFileName;
+    }
+
+    public void setResumeFileName(String resumeFileName) {
+        this.resumeFileName = resumeFileName;
     }
 
     public Long getId() {
