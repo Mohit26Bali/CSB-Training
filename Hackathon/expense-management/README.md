@@ -124,5 +124,3 @@ No photos: type and colour (terracotta, Space Grotesk and Plus Jakarta Sans, bot
 - Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.
 - Receipts are stored in the database and are not virus-scanned; a large organisation would use file storage and a scanner.
-  large dataset would need database-side queries and paging.
-- Managers cannot submit their own expenses (the spec gives only employees that action).
