@@ -1,5 +1,13 @@
 package com.hackathon.visitors.controller;
 
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import com.hackathon.visitors.dto.GateRequests;
+import com.hackathon.visitors.dto.HostOption;
+import com.hackathon.visitors.dto.VisitDetail;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -29,8 +37,29 @@ public class SecurityDeskController {
 
     @GetMapping("/visitors")
     public List<VisitResponse> gateList(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
-                                        @RequestParam(required = false) VisitStatus status, @RequestParam(required = false) String search) {
-        return service.gateList(date, status, search);
+                                        @RequestParam(required = false) VisitStatus status, @RequestParam(required = false) String search,
+                                        @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
+        return service.gateList(date, status, search, page, size);
+    }
+
+    @PostMapping("/visitors")
+    public ResponseEntity<VisitResponse> walkIn(@Valid @RequestBody GateRequests.WalkIn body, Authentication authentication) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(service.walkIn(body, authentication.getName()));
+    }
+
+    @GetMapping("/visitors/{id}")
+    public VisitDetail one(@PathVariable Long id) {
+        return service.anyVisit(id);
+    }
+
+    @GetMapping("/overstays")
+    public List<VisitResponse> overstays() {
+        return service.overstays();
+    }
+
+    @GetMapping("/hosts")
+    public List<HostOption> hosts(@RequestParam(required = false) String search) {
+        return service.hosts(search);
     }
 
     @GetMapping("/pass/{code}")
@@ -39,13 +68,25 @@ public class SecurityDeskController {
     }
 
     @PutMapping("/visitors/{id}/check-in")
-    public VisitResponse checkIn(@PathVariable Long id, Authentication authentication) {
-        return service.checkIn(id, authentication.getName());
+    public VisitResponse checkIn(@PathVariable Long id, @Valid @RequestBody(required = false) GateRequests.CheckIn body,
+                                 Authentication authentication) {
+        return service.checkIn(id, authentication.getName(), body == null ? null : body.idType(), body == null ? null : body.idLast4());
     }
 
     @PutMapping("/visitors/{id}/check-out")
-    public VisitResponse checkOut(@PathVariable Long id, Authentication authentication) {
-        return service.checkOut(id, authentication.getName());
+    public VisitResponse checkOut(@PathVariable Long id, @Valid @RequestBody(required = false) GateRequests.CheckOut body,
+                                  Authentication authentication) {
+        return service.checkOut(id, authentication.getName(), body == null ? null : body.note());
+    }
+
+    @PutMapping("/visitors/{id}/refuse")
+    public VisitResponse refuse(@PathVariable Long id, @Valid @RequestBody GateRequests.Refuse body) {
+        return service.refuse(id, body.reason());
+    }
+
+    @PutMapping("/visitors/{id}/undo-check-in")
+    public VisitResponse undoCheckIn(@PathVariable Long id) {
+        return service.undoCheckIn(id);
     }
 
     @GetMapping("/stats")

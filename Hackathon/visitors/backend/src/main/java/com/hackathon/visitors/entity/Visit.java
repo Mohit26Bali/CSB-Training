@@ -4,6 +4,9 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -47,6 +50,7 @@ public class Visit {
     private LocalTime expectedTime;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 12)
     private VisitStatus status = VisitStatus.EXPECTED;
 
@@ -64,6 +68,22 @@ public class Visit {
     private String checkedInBy;
 
     private String checkedOutBy;
+
+    /** Registered at the gate, without an invitation. */
+    @Column(nullable = false, columnDefinition = "boolean default false")
+    private boolean walkIn;
+
+    /** Why entry was refused, or why security closed a visit that was never checked out. */
+    @Column(length = 255)
+    private String closeReason;
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(length = 20)
+    private IdType idType;
+
+    @Column(length = 4)
+    private String idLast4;
 
     protected Visit() {
     }
@@ -84,20 +104,67 @@ public class Visit {
         this.expectedTime = expectedTime;
     }
 
-    public void checkIn(String guard) {
+    public void checkIn(String guard, LocalDateTime now) {
         this.status = VisitStatus.CHECKED_IN;
-        this.checkedInAt = LocalDateTime.now();
+        this.checkedInAt = now;
         this.checkedInBy = guard;
     }
 
-    public void checkOut(String guard) {
+    public void checkOut(String guard, LocalDateTime now) {
         this.status = VisitStatus.CHECKED_OUT;
-        this.checkedOutAt = LocalDateTime.now();
+        this.checkedOutAt = now;
         this.checkedOutBy = guard;
+    }
+
+    /** A check-in made by mistake: the visitor is expected again. */
+    public void undoCheckIn() {
+        this.status = VisitStatus.EXPECTED;
+        this.checkedInAt = null;
+        this.checkedInBy = null;
+        this.idType = null;
+        this.idLast4 = null;
     }
 
     public void cancel() {
         this.status = VisitStatus.CANCELLED;
+    }
+
+    public void refuse(String reason) {
+        this.status = VisitStatus.REFUSED;
+        this.closeReason = reason;
+    }
+
+    public void identify(IdType type, String last4) {
+        this.idType = type;
+        this.idLast4 = last4;
+    }
+
+    public void setCloseReason(String closeReason) {
+        this.closeReason = closeReason;
+    }
+
+    public void markWalkIn() {
+        this.walkIn = true;
+    }
+
+    public void setCreatedAt(LocalDateTime createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public boolean isWalkIn() {
+        return walkIn;
+    }
+
+    public String getCloseReason() {
+        return closeReason;
+    }
+
+    public IdType getIdType() {
+        return idType;
+    }
+
+    public String getIdLast4() {
+        return idLast4;
     }
 
     /** Used by the demo data. */

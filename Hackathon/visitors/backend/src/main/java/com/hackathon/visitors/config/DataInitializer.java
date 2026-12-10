@@ -29,6 +29,7 @@ import com.hackathon.visitors.repo.VisitRepository;
  * Idempotent: users only when missing, visits only when there are none.
  */
 @Component
+@org.springframework.core.annotation.Order(10)
 @ConditionalOnProperty(name = "app.seed.enabled", havingValue = "true")
 public class DataInitializer implements CommandLineRunner {
 
@@ -77,8 +78,10 @@ public class DataInitializer implements CommandLineRunner {
     private final UserRepository users;
     private final VisitRepository visits;
     private final PasswordEncoder encoder;
+    private final java.time.Clock clock;
 
-    public DataInitializer(UserRepository users, VisitRepository visits, PasswordEncoder encoder) {
+    public DataInitializer(UserRepository users, VisitRepository visits, PasswordEncoder encoder, java.time.Clock clock) {
+        this.clock = clock;
         this.users = users;
         this.visits = visits;
         this.encoder = encoder;
@@ -106,7 +109,7 @@ public class DataInitializer implements CommandLineRunner {
 
     private void seedVisits() {
         Random random = new Random(4);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         LocalDate today = now.toLocalDate();
         List<User> employees = EMPLOYEES.stream().map(e -> users.findByUsername(e[0]).orElseThrow()).toList();
         Set<String> codes = new HashSet<>(Set.of("VP-100001"));

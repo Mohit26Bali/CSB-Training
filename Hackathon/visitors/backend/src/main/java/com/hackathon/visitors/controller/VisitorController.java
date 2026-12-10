@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.hackathon.visitors.dto.MySummary;
+import com.hackathon.visitors.dto.VisitDetail;
 import com.hackathon.visitors.dto.VisitResponse;
 import com.hackathon.visitors.dto.VisitorRequest;
 import com.hackathon.visitors.entity.VisitStatus;
@@ -40,8 +42,24 @@ public class VisitorController {
 
     @GetMapping("/my")
     public List<VisitResponse> mine(@RequestParam(required = false) VisitStatus status, @RequestParam(required = false) String search,
-                                    Authentication authentication) {
-        return service.mine(authentication.getName(), status, search);
+                                    @RequestParam(required = false) String when, @RequestParam(required = false) Integer page,
+                                    @RequestParam(required = false) Integer size, Authentication authentication) {
+        return service.mine(authentication.getName(), status, search, when, page, size);
+    }
+
+    @GetMapping("/my/summary")
+    public MySummary summary(Authentication authentication) {
+        return service.mySummary(authentication.getName());
+    }
+
+    @GetMapping("/arrivals")
+    public List<VisitResponse> arrivals(Authentication authentication) {
+        return service.arrivals(authentication.getName());
+    }
+
+    @GetMapping("/{id}")
+    public VisitDetail one(@PathVariable Long id, Authentication authentication) {
+        return service.myVisit(id, authentication.getName());
     }
 
     @PutMapping("/{id}")

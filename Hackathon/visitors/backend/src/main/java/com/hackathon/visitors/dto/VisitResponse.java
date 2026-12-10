@@ -16,9 +16,15 @@ public record VisitResponse(Long id, String passCode, String visitorName, String
                             LocalDate expectedDate, LocalTime expectedTime, String status, String hostUsername, String hostName,
                             LocalDateTime createdAt, LocalDateTime checkedInAt, LocalDateTime checkedOutAt, String checkedInBy,
                             String checkedOutBy, boolean lapsed, boolean dueToday, boolean canCheckIn, boolean canCheckOut,
-                            boolean canCancel, Long minutesInside) {
+                            boolean canCancel, Long minutesInside, boolean walkIn, String closeReason, String idType, String idLast4,
+                            boolean overstayed) {
 
+    /** For the host: identification details are left out. */
     public static VisitResponse from(Visit v, LocalDateTime now) {
+        return from(v, now, false);
+    }
+
+    public static VisitResponse from(Visit v, LocalDateTime now, boolean gate) {
         LocalDate today = now.toLocalDate();
         boolean expected = v.getStatus() == VisitStatus.EXPECTED;
         boolean inside = v.getStatus() == VisitStatus.CHECKED_IN;
@@ -27,6 +33,8 @@ public record VisitResponse(Long id, String passCode, String visitorName, String
                 v.getCreatedAt(), v.getCheckedInAt(), v.getCheckedOutAt(), v.getCheckedInBy(), v.getCheckedOutBy(),
                 expected && v.getExpectedDate().isBefore(today), expected && v.getExpectedDate().equals(today),
                 expected && v.getExpectedDate().equals(today), inside, expected,
-                inside ? Duration.between(v.getCheckedInAt(), now).toMinutes() : null);
+                inside ? Duration.between(v.getCheckedInAt(), now).toMinutes() : null, v.isWalkIn(), v.getCloseReason(),
+                gate && v.getIdType() != null ? v.getIdType().name() : null, gate ? v.getIdLast4() : null,
+                inside && v.getCheckedInAt().toLocalDate().isBefore(today));
     }
 }
