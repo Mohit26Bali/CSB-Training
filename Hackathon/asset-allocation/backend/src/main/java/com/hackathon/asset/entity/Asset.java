@@ -6,6 +6,9 @@ import java.time.LocalDate;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -30,8 +33,9 @@ public class Asset {
     @Column(nullable = false, length = 80)
     private String name;
 
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 12)
+    @Column(nullable = false, length = 30)
     private AssetCategory category;
 
     @Column(length = 40)
@@ -45,12 +49,14 @@ public class Asset {
     @Column(precision = 12, scale = 2)
     private BigDecimal purchasePrice;
 
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Enumerated(EnumType.STRING)
-    @Column(name = "condition_state", nullable = false, length = 6)
+    @Column(name = "condition_state", nullable = false, length = 30)
     private AssetCondition condition;
 
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 16)
+    @Column(nullable = false, length = 30)
     private AssetStatus status = AssetStatus.AVAILABLE;
 
     @Column(length = 300)

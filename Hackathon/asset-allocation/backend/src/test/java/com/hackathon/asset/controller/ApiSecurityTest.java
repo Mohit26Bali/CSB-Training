@@ -38,6 +38,7 @@ class ApiSecurityTest {
     @Autowired WebApplicationContext context;
     @Autowired UserRepository users;
     @Autowired AssetRepository assets;
+    @Autowired com.hackathon.asset.repo.AssetEventRepository events;
     @Autowired AssignmentRepository assignments;
     @Autowired PasswordEncoder encoder;
     @Autowired JwtService jwt;
@@ -51,6 +52,7 @@ class ApiSecurityTest {
     @BeforeEach
     void setUp() {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        events.deleteAll();
         assignments.deleteAll();
         assets.deleteAll();
         users.deleteAll();
@@ -121,8 +123,6 @@ class ApiSecurityTest {
         mvc.perform(get("/api/my/assets").header("Authorization", employee)).andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].assetTag").value("LT-1001"));
         mvc.perform(get("/api/my/assets").header("Authorization", other)).andExpect(jsonPath("$.length()").value(0));
         mvc.perform(post("/api/my/assignments/" + id + "/return").header("Authorization", other)).andExpect(status().isForbidden());
-        mvc.perform(put("/api/admin/assignments/" + id + "/accept").header("Authorization", admin).contentType(MediaType.APPLICATION_JSON).content("{\"condition\":\"GOOD\"}"))
-                .andExpect(status().isConflict());
         mvc.perform(post("/api/my/assignments/" + id + "/return").header("Authorization", employee).contentType(MediaType.APPLICATION_JSON).content("{\"note\":\"Not needed\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("RETURN_REQUESTED"));
         mvc.perform(post("/api/my/assignments/" + id + "/return").header("Authorization", employee)).andExpect(status().isConflict());

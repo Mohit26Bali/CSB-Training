@@ -5,5 +5,7 @@ public enum AssetStatus {
     ASSIGNED,
     RETURN_REQUESTED,
     IN_REPAIR,
-    RETIRED
+    RETIRED,
+    /** Gone for good (lost or stolen). An admin can mark it found again. */
+    LOST
 }

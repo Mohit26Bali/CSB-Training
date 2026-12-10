@@ -1,6 +1,7 @@
 package com.hackathon.asset.config;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -11,6 +12,7 @@ import java.util.Random;
 
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.annotation.Order;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,6 +36,7 @@ import com.hackathon.asset.repo.UserRepository;
  * to return a headset, and once returned a Dell laptop. Idempotent: users only when missing, assets only when there are none.
  */
 @Component
+@Order(10)
 @ConditionalOnProperty(name = "app.seed.enabled", havingValue = "true")
 public class DataInitializer implements CommandLineRunner {
 
@@ -87,12 +90,14 @@ public class DataInitializer implements CommandLineRunner {
     private final AssetRepository assets;
     private final AssignmentRepository assignments;
     private final PasswordEncoder encoder;
+    private final Clock clock;
 
-    public DataInitializer(UserRepository users, AssetRepository assets, AssignmentRepository assignments, PasswordEncoder encoder) {
+    public DataInitializer(UserRepository users, AssetRepository assets, AssignmentRepository assignments, PasswordEncoder encoder, Clock clock) {
         this.users = users;
         this.assets = assets;
         this.assignments = assignments;
         this.encoder = encoder;
+        this.clock = clock;
     }
 
     @Override
@@ -118,8 +123,8 @@ public class DataInitializer implements CommandLineRunner {
 
     private void seedAssets() {
         Random random = new Random(15);
-        LocalDate today = LocalDate.now();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDate today = LocalDate.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         List<User> employees = users.findAll().stream().filter(u -> u.getRole() == Role.EMPLOYEE).sorted((a, b) -> a.getUsername().compareTo(b.getUsername())).toList();
         User aarav = employees.get(0);
 
@@ -185,8 +190,25 @@ public class DataInitializer implements CommandLineRunner {
                 past(made, asset, employees.get(1 + random.nextInt(employees.size() - 1)), now.minusDays(380), now.minusDays(40 + random.nextInt(60)), random);
             }
         }
+        seedLostAndLeaver(made, all, employees, now);
         assignments.saveAll(made);
         assets.saveAll(all);
+    }
+
+    /** Two lost assets (one never handed out, one that was with someone) and one person who has left but still holds equipment. */
+    private void seedLostAndLeaver(List<Assignment> made, List<Asset> all, List<User> employees, LocalDateTime now) {
+        User aarav = employees.get(0);
+        all.stream().filter(a -> a.getStatus() == AssetStatus.AVAILABLE).reduce((first, second) -> second).ifPresent(a -> a.setStatus(AssetStatus.LOST));
+        made.stream().filter(a -> a.getStatus() == AssignmentStatus.ASSIGNED && a.getDueDate() == null && !a.getEmployee().equals(aarav)).findFirst()
+                .ifPresent(a -> {
+                    a.close(AssignmentStatus.LOST, "it.desk", "Left on a train", now.minusDays(6));
+                    a.getAsset().setStatus(AssetStatus.LOST);
+                });
+        made.stream().filter(a -> a.getStatus() == AssignmentStatus.ASSIGNED && !a.getEmployee().equals(aarav))
+                .map(Assignment::getEmployee).reduce((first, second) -> second).ifPresent(leaver -> {
+                    leaver.setEnabled(false);
+                    users.save(leaver);
+                });
     }
 
     /** An assignment that was handed back and accepted. */
@@ -202,7 +224,7 @@ public class DataInitializer implements CommandLineRunner {
     private void current(List<Assignment> made, Asset asset, User who, LocalDateTime from, LocalDate due, AssignmentStatus status, Random random) {
         Assignment a = new Assignment(asset, who, "assetadmin", due, null);
         if (status == AssignmentStatus.RETURN_REQUESTED) {
-            a.forceState(from, status, LocalDateTime.now().minusDays(1 + random.nextInt(8)), RETURN_NOTES.get(random.nextInt(RETURN_NOTES.size())), null, null, null, null);
+            a.forceState(from, status, LocalDateTime.now(clock).minusDays(1 + random.nextInt(8)), RETURN_NOTES.get(random.nextInt(RETURN_NOTES.size())), null, null, null, null);
             asset.setStatus(AssetStatus.RETURN_REQUESTED);
         } else {
             a.forceState(from, status, null, null, null, null, null, null);

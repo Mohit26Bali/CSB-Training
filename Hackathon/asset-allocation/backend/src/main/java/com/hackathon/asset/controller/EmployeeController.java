@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.hackathon.asset.dto.AssignmentResponse;
@@ -42,12 +43,18 @@ public class EmployeeController {
     }
 
     @GetMapping("/my/history")
-    public List<AssignmentResponse> history(Authentication authentication) {
-        return service.myHistory(authentication.getName());
+    public List<AssignmentResponse> history(@RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
+                                            Authentication authentication) {
+        return service.myHistory(authentication.getName(), page, size);
     }
 
     @PostMapping("/my/assignments/{id}/return")
     public AssignmentResponse requestReturn(@PathVariable Long id, @Valid @RequestBody(required = false) ReturnBody body, Authentication authentication) {
         return service.requestReturn(authentication.getName(), id, body == null ? null : body.note());
+    }
+
+    @PostMapping("/my/assignments/{id}/withdraw")
+    public AssignmentResponse withdraw(@PathVariable Long id, Authentication authentication) {
+        return service.withdrawReturn(authentication.getName(), id);
     }
 }

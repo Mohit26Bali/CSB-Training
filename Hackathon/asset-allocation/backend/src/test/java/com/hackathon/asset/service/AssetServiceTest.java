@@ -55,6 +55,7 @@ class AssetServiceTest {
 
     @Autowired AssetService service;
     @Autowired AssetRepository assets;
+    @Autowired com.hackathon.asset.repo.AssetEventRepository events;
     @Autowired AssignmentRepository assignments;
     @Autowired UserRepository users;
 
@@ -65,6 +66,7 @@ class AssetServiceTest {
 
     @BeforeEach
     void setUp() {
+        events.deleteAll();
         assignments.deleteAll();
         assets.deleteAll();
         users.deleteAll();
@@ -258,7 +260,6 @@ class AssetServiceTest {
     void acceptingTheReturnMakesTheAssetAvailableAgain() {
         AssignmentResponse a = assign(laptop, "e1");
         loginAs("admin", Role.ASSET_ADMIN);
-        assertThrows(InvalidStatusException.class, () -> service.accept("admin", a.id(), new AcceptBody(AssetCondition.GOOD, null)));
         askToReturn(a);
         AssignmentResponse done = accept(a, AssetCondition.FAIR);
         assertEquals("RETURNED", done.status());
@@ -278,8 +279,8 @@ class AssetServiceTest {
     void anAssetCanBeHandedOnAndItsHistoryKeepsEveryHolder() {
         accept(askToReturn(assign(laptop, "e1")), AssetCondition.GOOD);
         accept(askToReturn(assign(laptop, "e2")), AssetCondition.POOR);
-        assign(laptop, "e3");
         loginAs("admin", Role.ASSET_ADMIN);
+        service.assign("admin", laptop.getId(), new AssignBody("e3", null, null, true));
         List<AssignmentResponse> history = service.history(laptop.getId());
         assertEquals(List.of("e3", "e2", "e1"), history.stream().map(AssignmentResponse::employeeUsername).toList());
         assertEquals(List.of("ASSIGNED", "RETURNED", "RETURNED"), history.stream().map(AssignmentResponse::status).toList());

@@ -6,6 +6,9 @@ import java.time.LocalDateTime;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
@@ -40,15 +43,17 @@ public class Assignment {
 
     private LocalDate dueDate;
 
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Enumerated(EnumType.STRING)
-    @Column(name = "condition_out", nullable = false, length = 6)
+    @Column(name = "condition_out", nullable = false, length = 30)
     private AssetCondition conditionOut;
 
     @Column(length = 300)
     private String note;
 
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 16)
+    @Column(nullable = false, length = 30)
     private AssignmentStatus status = AssignmentStatus.ASSIGNED;
 
     private LocalDateTime returnRequestedAt;
@@ -60,8 +65,9 @@ public class Assignment {
 
     private String receivedBy;
 
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Enumerated(EnumType.STRING)
-    @Column(name = "condition_in", length = 6)
+    @Column(name = "condition_in", length = 30)
     private AssetCondition conditionIn;
 
     @Column(length = 300)
@@ -71,6 +77,11 @@ public class Assignment {
     }
 
     public Assignment(Asset asset, User employee, String assignedBy, LocalDate dueDate, String note) {
+        this(asset, employee, assignedBy, dueDate, note, LocalDateTime.now());
+    }
+
+    public Assignment(Asset asset, User employee, String assignedBy, LocalDate dueDate, String note, LocalDateTime at) {
+        this.assignedAt = at;
         this.asset = asset;
         this.employee = employee;
         this.assignedBy = assignedBy;
@@ -79,22 +90,42 @@ public class Assignment {
         this.note = note;
     }
 
-    public void requestReturn(String note) {
+    public void requestReturn(String note, LocalDateTime now) {
         this.status = AssignmentStatus.RETURN_REQUESTED;
-        this.returnRequestedAt = LocalDateTime.now();
+        this.returnRequestedAt = now;
         this.returnNote = note;
     }
 
-    public void accept(String admin, AssetCondition condition, String note) {
-        this.status = AssignmentStatus.RETURNED;
-        this.returnedAt = LocalDateTime.now();
-        this.receivedBy = admin;
+    /** The employee changed their mind before IT checked it in. */
+    public void withdrawReturn() {
+        this.status = AssignmentStatus.ASSIGNED;
+        this.returnRequestedAt = null;
+        this.returnNote = null;
+    }
+
+    /** Checked in. The condition is how it came back; a check-in without a request leaves returnRequestedAt empty. */
+    public void accept(String admin, AssetCondition condition, String note, LocalDateTime now) {
+        close(AssignmentStatus.RETURNED, admin, note, now);
         this.conditionIn = condition;
+    }
+
+    /**
+     * Ends the assignment as RETURNED, TRANSFERRED, CANCELLED or LOST. returnedAt, receivedBy and receiveNote hold when, by whom and why it
+     * ended, whatever the outcome.
+     */
+    public void close(AssignmentStatus outcome, String admin, String note, LocalDateTime now) {
+        this.status = outcome;
+        this.returnedAt = now;
+        this.receivedBy = admin;
         this.receiveNote = note;
     }
 
+    public void changeDueDate(LocalDate dueDate) {
+        this.dueDate = dueDate;
+    }
+
     public boolean isActive() {
-        return status != AssignmentStatus.RETURNED;
+        return status.isOpen();
     }
 
     /** Used by the demo data. */
