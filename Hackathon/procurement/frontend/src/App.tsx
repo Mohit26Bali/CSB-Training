@@ -7,6 +7,7 @@ import { LoginPage } from './pages/LoginPage'
 import { DashboardPage } from './pages/manager/DashboardPage'
 import { ReviewPage } from './pages/manager/ReviewPage'
 import { RegisterPage } from './pages/RegisterPage'
+import { RequestPage } from './pages/RequestPage'
 
 function Home() {
   const { user } = useAuth()
@@ -15,13 +16,13 @@ function Home() {
 
 function NotFound() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-2 px-4 text-center">
-      <p className="text-5xl font-semibold text-slate-300">404</p>
-      <p className="text-slate-600">That page doesn’t exist.</p>
-      <Link to="/" className="font-medium text-brand-700 hover:underline">
+    <main id="top" className="flex min-h-dvh flex-col items-center justify-center gap-2 px-4 text-center">
+      <p className="font-display text-5xl font-semibold text-muted">404</p>
+      <p className="text-muted">That page does not exist.</p>
+      <Link to="/" className="link">
         Go home
       </Link>
-    </div>
+    </main>
   )
 }
 
@@ -35,6 +36,7 @@ export default function App() {
       <Route element={<RequireRole role="EMPLOYEE" />}>
         <Route element={<Layout />}>
           <Route path="/requests" element={<MyRequestsPage />} />
+          <Route path="/requests/:id" element={<RequestPage />} />
         </Route>
       </Route>
 
@@ -42,6 +44,7 @@ export default function App() {
         <Route element={<Layout />}>
           <Route path="/manager" element={<DashboardPage />} />
           <Route path="/manager/review" element={<ReviewPage />} />
+          <Route path="/manager/requests/:id" element={<RequestPage />} />
         </Route>
       </Route>
 

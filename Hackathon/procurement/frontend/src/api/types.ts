@@ -1,8 +1,9 @@
 export type Role = 'EMPLOYEE' | 'PROCUREMENT_MANAGER'
-export type RequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'ORDERED' | 'DELIVERED'
+export type RequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'ORDERED' | 'DELIVERED' | 'WITHDRAWN' | 'CANCELLED'
 
 export interface Purchase {
   id: number
+  number: string
   employeeUsername: string
   employeeName: string
   itemName: string
@@ -11,15 +12,30 @@ export interface Purchase {
   quantity: number
   estimatedUnitCost: number
   estimatedTotal: number
+  actualTotal: number | null
   justification: string
   status: RequestStatus
   submittedAt: string
   decidedBy: string | null
   decidedAt: string | null
   rejectionReason: string | null
+  closeReason: string | null
   orderReference: string | null
   orderedAt: string | null
   deliveredAt: string | null
+}
+
+export interface RequestEvent {
+  id: number
+  type: string
+  actorName: string
+  note: string | null
+  at: string
+}
+
+export interface RequestDetail {
+  request: Purchase
+  events: RequestEvent[]
 }
 
 export interface PurchaseInput {
@@ -57,10 +73,17 @@ export interface Dashboard {
   oldestPendingAt: string | null
 }
 
+export interface Similar {
+  count: number
+  items: Purchase[]
+}
+
 export interface RequestFilter {
   status?: RequestStatus
   category?: string
   search?: string
+  page?: number
+  size?: number
 }
 
 export interface AuthResponse {
