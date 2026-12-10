@@ -33,47 +33,55 @@ Without the profile the app needs `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET`,
 
 ## Features
 
-- **Customer:** register a purchased product (brand, serial number, purchase date, warranty months) and see how long the warranty lasts (covered, expiring within 30 days, or expired); file a claim with an issue description and a priority; follow every claim through PENDING → APPROVED → IN_REPAIR → COMPLETED (or REJECTED, with the reason) and read the resolution note.
-- **Service agent:** a claims queue where pending claims are ordered high priority first, then longest waiting; approve, reject (reason required), start repair, and complete with an optional resolution note; search by product, serial number or customer; filter by status and priority; status counts on the tabs.
-- Warranty expiry calculation, claim priority and product search (the case's bonus features), and a photo per product category.
+- **Customer:** register products and upload the receipt; see how long each is covered; edit or remove a product with no claims; file claims, answer questions, withdraw, and follow each claim's history.
+- **Service agent:** a paged queue with counts, priority filter and search; ask for information; approve, reject, start repair and complete with an outcome; correct priority and warranty details; see other claims for the same product; free a serial number registered by mistake.
+- Light and dark mode, phone to desktop, keyboard friendly, checked with axe against WCAG 2.2 AA.
 
 ## Business rules
 
 | Rule | Result |
 |---|---|
-| Only products whose warranty is still active (the last covered day included) can generate a claim | `400`, the message gives the expiry date |
-| A product cannot have two active claims (PENDING, APPROVED or IN_REPAIR); completed or rejected claims do not block a new one | `409` |
-| Rejection requires a reason | `400` with a field error |
-| Serial numbers are unique (case-insensitive) across all customers | `400` with a field error |
-| Purchase date cannot be in the future or more than 10 years ago; warranty is 1 to 60 months | `400` with a field error |
-| Claim steps follow the workflow: approve or reject only PENDING, repair only APPROVED, complete only IN_REPAIR | `409` |
-| Customers can claim only on their own products (someone else's product looks like "not found") | `404` |
-| Only agents decide, and only customers register products and file claims | `403` otherwise |
+| Only a product still under warranty (last day included) can be claimed | `400`, with the expiry date |
+| One open claim per product (pending, needs information, approved or in repair) | `409` |
+| A claim cannot be approved without a receipt (PDF, JPEG or PNG up to 5 MB, recognised by content) | `409` |
+| The receipt cannot be changed once a claim on the product has been approved | `409` |
+| PENDING ⇄ NEEDS_INFO (a customer reply returns it); PENDING → APPROVED → IN_REPAIR → COMPLETED; REJECTED or WITHDRAWN only before a decision | `409` |
+| Rejecting, asking and correcting the warranty need text; completing needs an outcome and a note | `400` with a field error |
+| Serial numbers are unique ignoring case and need at least 3 letters or digits | `400` |
+| A product with claims cannot be edited or removed | `409` |
+| Purchase date is not in the future or over 10 years old; warranty 1 to 60 months | `400` |
+| Customers see only their own products and claims; only agents decide | `404` / `403` |
 
-**Concurrency:** filing a claim first locks the product row (under `READ_COMMITTED`), so a double click, or two devices, cannot create two active claims for one product; every agent action locks the claim row, so two agents cannot decide the same claim. The tests check both with parallel threads.
+**Concurrency:** filing a claim locks the product row, and every change to a claim locks the claim row, so a double click cannot make two claims and two people cannot both decide one. The tests run these in parallel.
 
-**Warranty end** = purchase date + warranty months, and that day is still covered. A product is "expiring soon" when 30 days or fewer remain.
+**Warranty end** = purchase date + warranty months, in the `app.timezone` zone. A claim's number (WC-1042) is its id plus 1000.
 
 ## API
 
-All endpoints except login and register need `Authorization: Bearer <token>`.
+All endpoints except login, register and health need `Authorization: Bearer <token>`. Lists take `page` (from 0) and `size`.
 
 | Method | URL | Role | Purpose |
 |---|---|---|---|
-| POST | /api/auth/login | public | Log in, returns a token |
-| POST | /api/auth/register | public | Create an account (always the lowest role) |
+| GET | /api/health | public | Is the service up |
+| POST | /api/auth/login, /api/auth/register | public | Token; new accounts are always customers |
 | GET | /api/auth/me | any | Current user |
-| GET | /api/products/categories | any | Product categories |
-| POST | /api/products | CUSTOMER | Register `{name, brand, category, serialNumber, purchaseDate, warrantyMonths}` |
-| GET | /api/products/my?search= | CUSTOMER | Own products with warranty status |
-| POST | /api/claims | CUSTOMER | File `{productId, issueDescription, priority?}` |
-| GET | /api/claims/my?status= | CUSTOMER | Own claims |
-| GET | /api/agent/claims?status=&priority=&search= | SERVICE_AGENT | The claims queue |
-| GET | /api/agent/summary | SERVICE_AGENT | Count per status |
-| PUT | /api/agent/claims/{id}/approve | SERVICE_AGENT | Approve a pending claim |
-| PUT | /api/agent/claims/{id}/reject | SERVICE_AGENT | Reject with `{reason}` |
-| PUT | /api/agent/claims/{id}/start-repair | SERVICE_AGENT | APPROVED → IN_REPAIR |
-| PUT | /api/agent/claims/{id}/complete | SERVICE_AGENT | IN_REPAIR → COMPLETED, optional `{resolutionNote}` |
+| GET | /api/products/categories | any | Categories |
+| GET, POST | /api/products/my?search=, /api/products | CUSTOMER | Own products; register |
+| PUT, DELETE | /api/products/{id} | owner | Edit or remove (no claims) |
+| POST, GET | /api/products/{id}/receipt | owner | Upload as the raw request body; download |
+| POST | /api/claims | CUSTOMER | `{productId, issueDescription, priority?}` |
+| GET | /api/claims/my?status=&search=, /my/summary | CUSTOMER | Own claims; counts |
+| GET | /api/claims/{id} | owner | Claim and history |
+| POST | /api/claims/{id}/messages, /withdraw | owner | `{text}`; `{reason?}` |
+| GET | /api/agent/claims?status=&priority=&search= | SERVICE_AGENT | The queue |
+| GET | /api/agent/claims/{id}, /api/agent/summary | SERVICE_AGENT | Claim, history and earlier claims; counts |
+| PUT | /api/agent/claims/{id}/approve, /start-repair | SERVICE_AGENT | Move the claim on |
+| PUT | /api/agent/claims/{id}/reject, /request-info | SERVICE_AGENT | `{reason}`; `{text}` |
+| PUT | /api/agent/claims/{id}/complete | SERVICE_AGENT | `{outcome, resolutionNote}` |
+| PUT | /api/agent/claims/{id}/priority, /warranty | SERVICE_AGENT | `{priority}`; `{purchaseDate, warrantyMonths, note}` |
+| POST | /api/agent/claims/{id}/messages | SERVICE_AGENT | `{text}` |
+| GET, DELETE | /api/agent/products?serial=, /api/agent/products/{id} | SERVICE_AGENT | Who holds a serial; remove it (no claims) |
+| GET | /api/agent/products/{id}/receipt | SERVICE_AGENT | The receipt |
 
 Errors share one shape, and validation errors list each bad field so the UI can mark the right input:
 
@@ -89,50 +97,44 @@ React (5107) / Postman  ->  Controller  ->  Service  ->  Repository  ->  MySQL
 
 ```
 backend/src/main/java/com/hackathon/warranty
-├── config        SecurityConfig (JWT filter chain, CORS), DataInitializer (demo data)
-├── security      JwtService, JwtAuthenticationFilter, JSON 401/403 handlers
-├── controller    AuthController, CustomerController (products and claims), AgentController
-├── service       ProductService, ClaimService (all claim rules), AuthService, LoginAttemptService
-├── repo          UserRepository, ProductRepository (row lock), ClaimRepository (row lock)
-├── entity        User, Product, Claim, Role, ClaimStatus, ClaimPriority, ProductCategory
+├── config        security, clock, schema upgrade, history backfill, demo data
+├── security      JWT service and filter, request ids, JSON 401/403 handlers
+├── controller    auth, customer (products and claims), agent, health
+├── service       ProductService (products, receipts), ClaimService (claim rules, history), AuthService, LoginAttemptService
+├── repo          Spring Data repositories (row locks, paged queries, counts)
+├── entity        User, Product, ReceiptFile, Claim, ClaimEvent and the enums
 ├── dto           requests and responses, ErrorResponse
 └── exception     GlobalExceptionHandler and the business exceptions
-frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav, demo accounts)
+frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav) · devAccounts.ts (development only)
 ```
 
-Controllers handle HTTP only, services hold the business rules, repositories only query.
-Data processing in the services uses Java Streams. Tables are created by Hibernate: `users`, `products` (owner FK, **UNIQUE serial number**, purchase date, warranty months) and `claims` (product and customer FKs, status, priority, decision / repair / completion fields).
+Controllers handle HTTP only, services hold the business rules, repositories filter, page and count in the database. Hibernate creates the tables. On an existing MySQL database, old native `ENUM` columns are converted to text once at startup (**try this on a copy first**), and older claims get a basic history.
 
 ## Tests
 
 ```bash
-cd backend
-./mvnw test        # 32 tests on in-memory H2 (no MySQL needed): warranty maths, expiry, duplicate claims, ownership, workflow steps, queue order, roles, concurrency
+cd backend && ./mvnw test      # 45 tests on in-memory H2: warranty rules, receipts, workflow, roles, parallel changes
+cd frontend && npm test        # unit tests
+cd frontend && npm run e2e     # browser tests; starts its own H2 backend (ports 8107 and 5107 must be free), uses installed Edge
 ```
 
-API walkthrough with the Postman CLI (backend must be running; the run is repeatable):
+The browser tests cover both roles, four screen widths, keyboard use and axe (light and dark).
+
+API walkthrough with the Postman CLI (backend must be running; the run is repeatable): 67 requests, 112 assertions.
 
 ```bash
 postman collection run docs/postman/Warranty.postman_collection.json
 ```
 
-It runs 49 requests (80 assertions). It registers a fresh customer and uses unique serial numbers, so it can be run many times. You can also import the file into the Postman app.
-
 ## Configuration
 
 Environment variables override the defaults in `application.properties`:
 `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET` (32+ characters) are required: the app names any that is missing and stops. The `dev`
-profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data).
-
-## Images
-
-The login-page photos in `frontend/public/hero` and the product pictures in `frontend/public/products` (`images-products.json`) come from [Pexels](https://www.pexels.com) (free licence)
-and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `PEXELS_API_KEY`).
+profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data), `APP_TIMEZONE` (default `Asia/Kolkata`).
 
 ## Known limitations
 
-- A customer cannot withdraw a claim after filing it, and cannot edit or remove a registered product.
-- Warranty is a simple period from the purchase date; extended warranties and proof of purchase uploads are not modelled.
-- Filtering is done in memory (Java Streams), which is fine for one service centre but would need paging at scale.
+- Receipts are stored in the database and are not virus-scanned or read automatically: an agent checks them.
+- No extended warranties, notifications or email.
 - Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.
