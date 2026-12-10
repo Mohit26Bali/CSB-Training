@@ -30,6 +30,7 @@ import com.hackathon.warranty.repo.UserRepository;
  * Idempotent: existing users are left alone, products and claims are only created when there are none.
  */
 @Component
+@org.springframework.core.annotation.Order(10)
 @ConditionalOnProperty(name = "app.seed.enabled", havingValue = "true")
 public class DataInitializer implements CommandLineRunner {
 
@@ -86,13 +87,19 @@ public class DataInitializer implements CommandLineRunner {
             "Motherboard replaced under warranty. Device returned to the customer.",
             "Unit replaced with a new one because the repair was not possible.");
 
+    /** A one-line stand-in for a receipt. */
+    private static final byte[] DEMO_RECEIPT = "%PDF-1.4\n% demo receipt\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+
     private final UserRepository users;
     private final ProductRepository products;
     private final ClaimRepository claims;
     private final PasswordEncoder encoder;
 
     public DataInitializer(UserRepository users, ProductRepository products, ClaimRepository claims,
-                           PasswordEncoder encoder) {
+                           PasswordEncoder encoder, java.time.Clock clock,
+                           com.hackathon.warranty.repo.ReceiptFileRepository files) {
+        this.clock = clock;
+        this.files = files;
         this.users = users;
         this.products = products;
         this.claims = claims;
@@ -112,6 +119,9 @@ public class DataInitializer implements CommandLineRunner {
         }
     }
 
+    private final java.time.Clock clock;
+    private final com.hackathon.warranty.repo.ReceiptFileRepository files;
+
     private void seedUsers(List<String[]> people, Role role, String password) {
         String hash = encoder.encode(password);
         users.saveAll(people.stream().filter(p -> !users.existsByUsername(p[0]))
@@ -120,7 +130,7 @@ public class DataInitializer implements CommandLineRunner {
 
     private List<Product> seedProducts() {
         Random random = new Random(7);
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(clock);
         Set<String> usedSerials = new HashSet<>();
         List<Product> result = new ArrayList<>();
 
@@ -152,8 +162,8 @@ public class DataInitializer implements CommandLineRunner {
 
     private void seedClaims(List<Product> seeded) {
         Random random = new Random(11);
-        LocalDate today = LocalDate.now();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDate today = LocalDate.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         List<String> agents = AGENTS.stream().map(a -> a[0]).toList();
         List<Claim> toSave = new ArrayList<>();
 
@@ -180,24 +190,38 @@ public class DataInitializer implements CommandLineRunner {
 
             String agent = agents.get(random.nextInt(agents.size()));
             if (status != ClaimStatusChoice.PENDING) {
+                LocalDateTime decided = min(created.plusHours(4 + random.nextInt(40)), now);
                 if (status == ClaimStatusChoice.REJECTED) {
-                    claim.reject(agent, REJECTIONS.get(random.nextInt(REJECTIONS.size())));
+                    claim.reject(agent, REJECTIONS.get(random.nextInt(REJECTIONS.size())), decided);
                 } else {
-                    claim.approve(agent);
+                    claim.approve(agent, decided);
                 }
-                claim.setDecidedAt(min(created.plusHours(4 + random.nextInt(40)), now));
                 if (status == ClaimStatusChoice.IN_REPAIR || status == ClaimStatusChoice.COMPLETED) {
-                    claim.startRepair();
-                    claim.setRepairStartedAt(min(claim.getDecidedAt().plusDays(1 + random.nextInt(3)), now));
+                    claim.startRepair(min(claim.getDecidedAt().plusDays(1 + random.nextInt(3)), now));
                 }
                 if (status == ClaimStatusChoice.COMPLETED) {
-                    claim.complete(RESOLUTIONS.get(random.nextInt(RESOLUTIONS.size())));
-                    claim.setCompletedAt(min(claim.getRepairStartedAt().plusDays(2 + random.nextInt(6)), now));
+                    int done = random.nextInt(RESOLUTIONS.size());
+                    claim.complete(done == 2 ? com.hackathon.warranty.entity.RepairOutcome.REPLACED : com.hackathon.warranty.entity.RepairOutcome.REPAIRED,
+                            RESOLUTIONS.get(done), min(claim.getRepairStartedAt().plusDays(2 + random.nextInt(6)), now));
                 }
             }
             toSave.add(claim);
         }
         claims.saveAll(toSave);
+
+        // a claim that got past review had its proof of purchase; of the pending ones, every other one still lacks it
+        int pending = 0;
+        for (Claim claim : toSave) {
+            boolean waiting = claim.getStatus() == com.hackathon.warranty.entity.ClaimStatus.PENDING;
+            if (!waiting || pending++ % 2 == 0) {
+                Product product = claim.getProduct();
+                if (product.getReceiptFileName() == null) {
+                    product.setReceiptFileName("receipt.pdf");
+                    files.save(new com.hackathon.warranty.entity.ReceiptFile(product, DEMO_RECEIPT, "application/pdf", now));
+                    products.save(product);
+                }
+            }
+        }
     }
 
     private enum ClaimStatusChoice { PENDING, APPROVED, IN_REPAIR, COMPLETED, REJECTED }

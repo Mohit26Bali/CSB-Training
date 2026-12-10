@@ -77,8 +77,10 @@ class WarrantyServiceTest {
     /** A product bought {@code monthsAgo} months ago with a warranty of {@code months} months. */
     private Product product(String owner, String serial, int monthsAgo, int months) {
         User user = users.findByUsername(owner).orElseThrow();
-        return products.save(new Product(user, "Laptop", "Acme", ProductCategory.LAPTOP, serial,
-                LocalDate.now().minusMonths(monthsAgo), months));
+        Product made = new Product(user, "Laptop", "Acme", ProductCategory.LAPTOP, serial,
+                LocalDate.now().minusMonths(monthsAgo), months);
+        made.setReceiptFileName("receipt.pdf"); // a claim can only be approved with proof of purchase
+        return products.save(made);
     }
 
     private ProductRequest registration(String serial, LocalDate bought, int months) {
@@ -195,7 +197,7 @@ class WarrantyServiceTest {
         claimService.startRepair(first.id());
         assertThrows(ConflictException.class, () -> file("cust1", p)); // in repair blocks
         loginAs("agent", Role.SERVICE_AGENT);
-        claimService.complete(first.id(), "Fixed");
+        claimService.complete(first.id(), "REPAIRED", "Fixed");
 
         assertEquals("PENDING", file("cust1", p).status()); // completed no longer blocks
     }
@@ -242,19 +244,20 @@ class WarrantyServiceTest {
         assertEquals("IN_REPAIR", repair.status());
         assertNotNull(repair.repairStartedAt());
 
-        ClaimResponse done = claimService.complete(c.id(), " Replaced the board ");
+        ClaimResponse done = claimService.complete(c.id(), "REPAIRED", " Replaced the board ");
         assertEquals("COMPLETED", done.status());
         assertEquals("Replaced the board", done.resolutionNote());
         assertNotNull(done.completedAt());
     }
 
     @Test
-    void completingWithoutANoteIsAllowed() {
+    void completingNeedsAnOutcomeAndANote() {
         ClaimResponse c = file("cust1", product("cust1", "N-1", 2, 12));
         loginAs("agent", Role.SERVICE_AGENT);
         claimService.approve(c.id(), "agent");
         claimService.startRepair(c.id());
-        assertEquals(null, claimService.complete(c.id(), "  ").resolutionNote());
+        assertEquals("resolutionNote", assertThrows(FieldValidationException.class, () -> claimService.complete(c.id(), "REPAIRED", "  ")).getField());
+        assertEquals("outcome", assertThrows(FieldValidationException.class, () -> claimService.complete(c.id(), null, "Done")).getField());
     }
 
     @Test
@@ -272,13 +275,13 @@ class WarrantyServiceTest {
         ClaimResponse c = file("cust1", product("cust1", "O-1", 2, 12));
         loginAs("agent", Role.SERVICE_AGENT);
         assertThrows(InvalidStatusException.class, () -> claimService.startRepair(c.id())); // not approved yet
-        assertThrows(InvalidStatusException.class, () -> claimService.complete(c.id(), null)); // not in repair
+        assertThrows(InvalidStatusException.class, () -> claimService.complete(c.id(), "REPAIRED", "Done")); // not in repair
         claimService.approve(c.id(), "agent");
         assertThrows(InvalidStatusException.class, () -> claimService.approve(c.id(), "agent2")); // already approved
         assertThrows(InvalidStatusException.class, () -> claimService.reject(c.id(), "agent2", "Late")); // approved claims cannot be rejected
-        assertThrows(InvalidStatusException.class, () -> claimService.complete(c.id(), null)); // still not in repair
+        assertThrows(InvalidStatusException.class, () -> claimService.complete(c.id(), "REPAIRED", "Done")); // still not in repair
         claimService.startRepair(c.id());
-        claimService.complete(c.id(), null);
+        claimService.complete(c.id(), "REPAIRED", "Done");
         assertThrows(InvalidStatusException.class, () -> claimService.startRepair(c.id())); // finished
         assertThrows(ResourceNotFoundException.class, () -> claimService.approve(999_999L, "agent"));
     }

@@ -2,6 +2,9 @@ package com.hackathon.warranty.entity;
 
 import java.time.LocalDateTime;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -37,11 +40,13 @@ public class Claim {
     private String issueDescription;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 6)
     private ClaimPriority priority = ClaimPriority.MEDIUM;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 10)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(nullable = false, length = 20)
     private ClaimStatus status = ClaimStatus.PENDING;
 
     @Column(nullable = false)
@@ -61,6 +66,11 @@ public class Claim {
     @Column(length = 500)
     private String resolutionNote;
 
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(length = 20)
+    private RepairOutcome outcome;
+
     protected Claim() {
     }
 
@@ -71,28 +81,41 @@ public class Claim {
         this.priority = priority;
     }
 
-    public void approve(String agent) {
+    public void approve(String agent, LocalDateTime now) {
         this.status = ClaimStatus.APPROVED;
         this.decidedBy = agent;
-        this.decidedAt = LocalDateTime.now();
+        this.decidedAt = now;
     }
 
-    public void reject(String agent, String reason) {
+    public void reject(String agent, String reason, LocalDateTime now) {
         this.status = ClaimStatus.REJECTED;
         this.decidedBy = agent;
-        this.decidedAt = LocalDateTime.now();
+        this.decidedAt = now;
         this.rejectionReason = reason;
     }
 
-    public void startRepair() {
+    public void startRepair(LocalDateTime now) {
         this.status = ClaimStatus.IN_REPAIR;
-        this.repairStartedAt = LocalDateTime.now();
+        this.repairStartedAt = now;
     }
 
-    public void complete(String note) {
+    public void complete(RepairOutcome outcome, String note, LocalDateTime now) {
         this.status = ClaimStatus.COMPLETED;
-        this.completedAt = LocalDateTime.now();
+        this.completedAt = now;
+        this.outcome = outcome;
         this.resolutionNote = note;
+    }
+
+    public void moveTo(ClaimStatus status) {
+        this.status = status;
+    }
+
+    public void changePriority(ClaimPriority priority) {
+        this.priority = priority;
+    }
+
+    public RepairOutcome getOutcome() {
+        return outcome;
     }
 
     public Long getId() {

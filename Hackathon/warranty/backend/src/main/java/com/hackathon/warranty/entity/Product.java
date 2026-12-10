@@ -2,6 +2,9 @@ package com.hackathon.warranty.entity;
 
 import java.time.LocalDate;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -34,6 +37,7 @@ public class Product {
     private String brand;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 15)
     private ProductCategory category;
 
@@ -46,6 +50,10 @@ public class Product {
 
     @Column(nullable = false)
     private int warrantyMonths;
+
+    /** The name of the uploaded proof of purchase, if any; the file itself is in receipt_files. */
+    @Column(length = 120)
+    private String receiptFileName;
 
     protected Product() {
     }
@@ -100,5 +108,28 @@ public class Product {
 
     public int getWarrantyMonths() {
         return warrantyMonths;
+    }
+
+    public void update(String name, String brand, ProductCategory category, String serialNumber, LocalDate purchaseDate, int warrantyMonths) {
+        this.name = name;
+        this.brand = brand;
+        this.category = category;
+        this.serialNumber = serialNumber;
+        this.purchaseDate = purchaseDate;
+        this.warrantyMonths = warrantyMonths;
+    }
+
+    /** An agent correcting what the proof of purchase shows. */
+    public void correctWarranty(LocalDate purchaseDate, int warrantyMonths) {
+        this.purchaseDate = purchaseDate;
+        this.warrantyMonths = warrantyMonths;
+    }
+
+    public String getReceiptFileName() {
+        return receiptFileName;
+    }
+
+    public void setReceiptFileName(String receiptFileName) {
+        this.receiptFileName = receiptFileName;
     }
 }

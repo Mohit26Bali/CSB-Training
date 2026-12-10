@@ -15,7 +15,7 @@ public record ProductRequest(
         @NotBlank(message = "Category is required") String category,
         @NotBlank(message = "Serial number is required")
         @Size(min = 3, max = 40, message = "Serial number must be 3 to 40 characters")
-        @Pattern(regexp = "[A-Za-z0-9._/-]*", message = "Serial number may contain only letters, digits and . _ / -") String serialNumber,
+        @Pattern(regexp = ".{0,2}|(?=(?:[._/-]*[A-Za-z0-9]){3})[A-Za-z0-9._/-]*", message = "Serial number needs at least 3 letters or digits, and only . _ / - besides") String serialNumber,
         @NotNull(message = "Purchase date is required") LocalDate purchaseDate,
         @NotNull(message = "Warranty period is required")
         @Min(value = 1, message = "Warranty must be at least 1 month")

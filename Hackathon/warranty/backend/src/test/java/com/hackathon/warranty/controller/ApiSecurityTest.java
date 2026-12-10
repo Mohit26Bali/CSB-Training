@@ -56,7 +56,9 @@ class ApiSecurityTest {
         users.save(new User("agent", encoder.encode("agent123"), "Agent", Role.SERVICE_AGENT));
         User c = users.save(new User("cust", encoder.encode("customer123"), "Cust", Role.CUSTOMER));
         users.save(new User("other", encoder.encode("customer123"), "Other", Role.CUSTOMER));
-        productId = products.save(new Product(c, "Laptop", "Acme", ProductCategory.LAPTOP, "SER-1", LocalDate.now().minusMonths(2), 12)).getId();
+        Product covered = new Product(c, "Laptop", "Acme", ProductCategory.LAPTOP, "SER-1", LocalDate.now().minusMonths(2), 12);
+        covered.setReceiptFileName("receipt.pdf");
+        productId = products.save(covered).getId();
         expiredId = products.save(new Product(c, "Old phone", "Acme", ProductCategory.MOBILE, "SER-2", LocalDate.now().minusMonths(30), 12)).getId();
         agent = "Bearer " + jwt.generateToken("agent", "SERVICE_AGENT");
         customer = "Bearer " + jwt.generateToken("cust", "CUSTOMER");
@@ -139,13 +141,13 @@ class ApiSecurityTest {
         mvc.perform(put(path + "/start-repair").header("Authorization", agent))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("IN_REPAIR"));
         mvc.perform(put(path + "/complete").header("Authorization", agent).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"resolutionNote\":\"Board replaced\"}"))
+                .content("{\"outcome\":\"REPAIRED\",\"resolutionNote\":\"Board replaced\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED")).andExpect(jsonPath("$.resolutionNote").value("Board replaced"));
         mvc.perform(get("/api/claims/my").header("Authorization", customer))
                 .andExpect(jsonPath("$[0].status").value("COMPLETED")).andExpect(jsonPath("$[0].resolutionNote").value("Board replaced"));
         mvc.perform(get("/api/claims/my").header("Authorization", other)).andExpect(jsonPath("$.length()").value(0));
         mvc.perform(get("/api/agent/summary").header("Authorization", agent))
-                .andExpect(jsonPath("$.length()").value(5));
+                .andExpect(jsonPath("$.length()").value(7));
     }
 
     @Test
