@@ -1,165 +1,96 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ApiError, errorMessage } from '../../api/client'
+import { errorMessage } from '../../api/client'
 import { ticketApi } from '../../api/endpoints'
-import type { TicketInput, TicketStatus } from '../../api/types'
-import { PriorityChip } from '../../components/Chips'
-import { useToast } from '../../components/Toast'
-import { Button, EmptyState, ErrorState, Field, formatDate, LoadingState, Modal, PageHeader, SelectField, StatusBadge, statusLabel, TextAreaField } from '../../components/ui'
+import type { TicketStatus } from '../../api/types'
+import { NewTicketDialog } from '../../components/Dialogs'
+import { Pager, SearchBox } from '../../components/parts'
+import { Sla } from '../../components/TicketParts'
+import { Button, EmptyState, ErrorState, LoadingState, PageHeader, PriorityBadge, Segmented, StatusBadge } from '../../components/ui'
+import { cleanFilter, employeePrompt, formatDateTime, statusLabel } from '../../format'
 import { useDebounced } from '../../hooks'
 
-type Tab = 'ALL' | TicketStatus
-const tabs: Tab[] = ['ALL', 'OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED']
+const SIZE = 10
+const TABS: { value: '' | TicketStatus; label: string }[] = [
+  { value: '', label: 'All' },
+  { value: 'OPEN', label: 'Open' },
+  { value: 'IN_PROGRESS', label: 'In progress' },
+  { value: 'WAITING_ON_EMPLOYEE', label: 'Waiting for you' },
+  { value: 'RESOLVED', label: 'Resolved' },
+  { value: 'CLOSED', label: 'Closed' },
+  { value: 'CANCELLED', label: 'Cancelled' },
+]
 
 export function MyTicketsPage() {
-  const [tab, setTab] = useState<Tab>('ALL')
+  const navigate = useNavigate()
+  const [status, setStatus] = useState<'' | TicketStatus>('')
   const [search, setSearch] = useState('')
-  const [creating, setCreating] = useState(false)
-  const debouncedSearch = useDebounced(search)
-  const list = useQuery({
-    queryKey: ['tickets', 'mine', tab, debouncedSearch],
-    queryFn: () => ticketApi.mine(tab === 'ALL' ? undefined : tab, debouncedSearch || undefined),
-    placeholderData: (previous) => previous,
-  })
-
+  const [page, setPage] = useState(0)
+  const [raising, setRaising] = useState(false)
+  const term = useDebounced(search.trim())
+  const filter = cleanFilter({ status: status || undefined, search: term, page, size: SIZE })
+  const list = useQuery({ queryKey: ['mine', filter], queryFn: () => ticketApi.mine(filter), placeholderData: (previous) => previous })
+  const filtered = status !== '' || term !== ''
   return (
     <>
-      <PageHeader title="My tickets" subtitle="Everything you have reported and where it stands." actions={<Button onClick={() => setCreating(true)}>New ticket</Button>} />
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div role="tablist" aria-label="Filter by status" className="flex gap-1 overflow-x-auto">
-          {tabs.map((t) => (
-            <button
-              key={t}
-              role="tab"
-              aria-selected={tab === t}
-              onClick={() => setTab(t)}
-              className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${tab === t ? 'bg-brand-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
-            >
-              {t === 'ALL' ? 'All' : statusLabel(t)}
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto">
-          <label htmlFor="search" className="sr-only">
-            Search tickets
-          </label>
-          <input id="search" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by title or HD-1042" className="w-64 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
-        </div>
+      <PageHeader title="My tickets" subtitle="Where each one stands, and what we need from you." actions={<Button onClick={() => setRaising(true)}>New ticket</Button>} />
+      <div className="mb-4 max-w-full overflow-x-auto border-b border-line">
+        <Segmented
+          label="Show"
+          value={status}
+          options={TABS}
+          onChange={(v) => {
+            setStatus(v)
+            setPage(0)
+          }}
+        />
       </div>
-
-      {list.isPending ? (
-        <LoadingState />
-      ) : list.isError ? (
-        <ErrorState message={errorMessage(list.error)} onRetry={() => list.refetch()} />
-      ) : list.data.length === 0 ? (
-        <EmptyState title={search || tab !== 'ALL' ? 'No tickets match' : 'You have not raised any tickets'} action={tab === 'ALL' && !search && <Button onClick={() => setCreating(true)}>Raise your first ticket</Button>} />
-      ) : (
+      <div className="mb-5">
+        <SearchBox
+          label="Search your tickets"
+          value={search}
+          placeholder="Title or HD-1042"
+          onChange={(v) => {
+            setSearch(v)
+            setPage(0)
+          }}
+        />
+      </div>
+      {list.isLoading && <LoadingState label="Loading your tickets…" />}
+      {list.isError && <ErrorState message={errorMessage(list.error)} onRetry={() => void list.refetch()} />}
+      {list.data?.length === 0 && <EmptyState title={filtered ? 'Nothing matches' : 'No tickets yet'} hint={filtered ? 'Try another tab or word.' : 'If something breaks, tell us here.'} />}
+      {list.data && list.data.length > 0 && (
         <ul className="space-y-3">
-          {list.data.map((t) => (
-            <li key={t.id}>
-              <Link to={`/tickets/${t.id}`} className="block rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-brand-600 hover:shadow">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-slate-500">
-                      {t.number} · {statusLabel(t.category)} · opened {formatDate(t.createdAt)}
-                    </p>
-                    <h2 className="mt-0.5 font-semibold text-slate-900">{t.title}</h2>
-                    <p className="mt-1 line-clamp-1 text-sm text-slate-600">{t.description}</p>
+          {list.data.map((t) => {
+            const prompt = employeePrompt(t)
+            return (
+              <li key={t.id}>
+                <article className={`card space-y-2 p-4 sm:p-5 ${t.status === 'WAITING_ON_EMPLOYEE' ? 'border-accent' : ''}`} aria-label={`${t.number}, ${t.title}`}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusBadge status={t.status} label={t.status === 'WAITING_ON_EMPLOYEE' ? 'Waiting for you' : undefined} />
+                    <PriorityBadge priority={t.priority} />
+                    <span className="text-sm text-muted">
+                      {t.number} · {statusLabel(t.category)} · {formatDateTime(t.createdAt)}
+                    </span>
                   </div>
-                  <div className="flex flex-col items-end gap-1.5">
-                    <StatusBadge status={t.status} />
-                    <PriorityChip priority={t.priority} />
-                  </div>
-                </div>
-                <p className="mt-2 text-xs text-slate-500">
-                  {t.assigneeName ? `With ${t.assigneeName}` : 'Waiting for an agent'}
-                  {t.commentCount > 0 && ` · ${t.commentCount} message${t.commentCount === 1 ? '' : 's'}`}
-                  {(t.status === 'OPEN' || t.status === 'IN_PROGRESS') && ` · target ${formatDate(t.dueAt)}`}
-                </p>
-              </Link>
-            </li>
-          ))}
+                  <h2 className="break-words font-display text-xl font-semibold">{t.title}</h2>
+                  <p>
+                    <Sla ticket={t} forEmployee />
+                  </p>
+                  {t.resolution && <p className="line-clamp-2 text-muted">{t.resolution}</p>}
+                  {prompt && <p className="font-semibold text-accent">{prompt}</p>}
+                  <Link to={`/tickets/${t.id}`} className="btn btn-secondary btn-compact" aria-label={`Open ${t.number}`}>
+                    Open
+                  </Link>
+                </article>
+              </li>
+            )
+          })}
         </ul>
       )}
-
-      {creating && <NewTicketModal onClose={() => setCreating(false)} />}
+      {list.data && <Pager page={page} onPage={setPage} count={list.data.length} size={SIZE} />}
+      {raising && <NewTicketDialog onClose={() => setRaising(false)} onRaised={(t) => navigate(`/tickets/${t.id}`)} />}
     </>
-  )
-}
-
-function NewTicketModal({ onClose }: { onClose: () => void }) {
-  const toast = useToast()
-  const navigate = useNavigate()
-  const queryClient = useQueryClient()
-  const meta = useQuery({ queryKey: ['meta'], queryFn: ticketApi.meta })
-  const [form, setForm] = useState<TicketInput>({ title: '', description: '', category: '', priority: 'MEDIUM' })
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
-  const [formError, setFormError] = useState<string | null>(null)
-
-  const create = useMutation({
-    mutationFn: () => ticketApi.create(form),
-    onSuccess: (t) => {
-      toast.success(`Ticket ${t.number} raised`)
-      queryClient.invalidateQueries()
-      onClose()
-      navigate(`/tickets/${t.id}`)
-    },
-    onError: (err) => {
-      if (err instanceof ApiError && Object.keys(err.fieldErrors).length > 0) {
-        setFieldErrors(err.fieldErrors)
-        setFormError(null)
-      } else {
-        setFieldErrors({})
-        setFormError(errorMessage(err))
-      }
-    },
-  })
-  const set = (key: keyof TicketInput) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value }))
-
-  function submit(e: FormEvent) {
-    e.preventDefault()
-    setFieldErrors({})
-    setFormError(null)
-    create.mutate()
-  }
-
-  return (
-    <Modal title="Raise a ticket" onClose={onClose}>
-      <form onSubmit={submit} noValidate className="space-y-4">
-        {formError && (
-          <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
-            {formError}
-          </p>
-        )}
-        <Field label="What is the problem?" placeholder="e.g. VPN keeps disconnecting" maxLength={120} value={form.title} onChange={set('title')} error={fieldErrors.title} />
-        <div className="grid grid-cols-2 gap-4">
-          <SelectField label="Category" value={form.category} onChange={set('category')} error={fieldErrors.category}>
-            <option value="">Choose…</option>
-            {(meta.data?.categories ?? []).map((c) => (
-              <option key={c} value={c}>
-                {statusLabel(c)}
-              </option>
-            ))}
-          </SelectField>
-          <SelectField label="How urgent?" value={form.priority} onChange={set('priority')} error={fieldErrors.priority}>
-            {(meta.data?.priorities ?? []).map((p) => (
-              <option key={p.name} value={p.name}>
-                {statusLabel(p.name)} (fix within {p.slaHours}h)
-              </option>
-            ))}
-          </SelectField>
-        </div>
-        <TextAreaField label="Details" rows={5} maxLength={2000} value={form.description} onChange={set('description')} error={fieldErrors.description} hint="What happened, when it started and what you have already tried." />
-        <div className="flex justify-end gap-2 pt-2">
-          <Button variant="secondary" onClick={onClose} disabled={create.isPending}>
-            Cancel
-          </Button>
-          <Button type="submit" loading={create.isPending}>
-            Raise ticket
-          </Button>
-        </div>
-      </form>
-    </Modal>
   )
 }

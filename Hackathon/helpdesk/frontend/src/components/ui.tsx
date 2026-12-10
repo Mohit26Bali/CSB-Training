@@ -8,33 +8,28 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react'
+import { statusLabel } from '../format'
 
-/* ---------- Button ---------- */
+/* ---------- Button: one filled button marks the main action, every other action is the quiet one ---------- */
 
-type Variant = 'primary' | 'secondary' | 'danger' | 'ghost'
-
-const variants: Record<Variant, string> = {
-  primary: 'bg-brand-700 text-white hover:bg-brand-800 disabled:bg-slate-300',
-  secondary: 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:text-slate-400',
-  danger: 'bg-rose-600 text-white hover:bg-rose-700 disabled:bg-slate-300',
-  ghost: 'text-slate-600 hover:bg-slate-100 disabled:text-slate-400',
-}
+type Variant = 'primary' | 'secondary' | 'danger'
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant
   loading?: boolean
-  small?: boolean
+  /** 44 px instead of 48 px, for actions repeated on every card */
+  compact?: boolean
+  block?: boolean
 }
 
-export function Button({ variant = 'primary', loading, small, disabled, children, className = '', ...rest }: ButtonProps) {
+export function Button({ variant = 'primary', loading, compact, block, disabled, children, className = '', ...rest }: ButtonProps) {
   return (
     <button
       type="button"
       {...rest}
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors disabled:cursor-not-allowed ${
-        small ? 'px-3 py-1.5 text-sm' : 'px-4 py-2 text-sm'
-      } ${variants[variant]} ${className}`}
+      aria-busy={loading || undefined}
+      className={`btn btn-${variant} ${compact ? 'btn-compact' : ''} ${block ? 'btn-block' : ''} ${className}`}
     >
       {loading && <Spinner small />}
       {children}
@@ -48,16 +43,14 @@ export function Spinner({ small }: { small?: boolean }) {
   return (
     <span
       role="presentation"
-      className={`inline-block animate-spin rounded-full border-2 border-current border-t-transparent ${
-        small ? 'size-4' : 'size-6'
-      }`}
+      className={`inline-block animate-spin rounded-full border-2 border-current border-t-transparent ${small ? 'size-4' : 'size-6'}`}
     />
   )
 }
 
 export function LoadingState({ label = 'Loading…' }: { label?: string }) {
   return (
-    <div role="status" className="flex items-center justify-center gap-3 py-16 text-slate-500">
+    <div role="status" className="flex items-center justify-center gap-3 py-16 text-muted">
       <Spinner />
       <span>{label}</span>
     </div>
@@ -66,11 +59,11 @@ export function LoadingState({ label = 'Loading…' }: { label?: string }) {
 
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-center">
-      <p className="font-medium text-rose-900">We couldn’t load this</p>
-      <p className="mt-1 text-sm text-rose-800">{message}</p>
+    <div role="alert" className="card border-bad p-6 text-center">
+      <p className="font-semibold text-bad">We couldn’t load this</p>
+      <p className="mt-1 text-ink">{message}</p>
       {onRetry && (
-        <Button variant="secondary" small className="mt-4" onClick={onRetry}>
+        <Button variant="secondary" compact className="mt-4" onClick={onRetry}>
           Try again
         </Button>
       )}
@@ -80,72 +73,70 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
 
 export function EmptyState({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) {
   return (
-    <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
-      <p className="font-medium text-slate-800">{title}</p>
-      {hint && <p className="mt-1 text-sm text-slate-500">{hint}</p>}
-      {action && <div className="mt-4">{action}</div>}
+    <div className="card border-dashed p-10 text-center">
+      <p className="font-display text-xl font-semibold text-ink">{title}</p>
+      {hint && <p className="mt-1 text-muted">{hint}</p>}
+      {action && <div className="mt-5 flex justify-center">{action}</div>}
     </div>
   )
 }
 
-/* ---------- Badges ---------- */
+/* ---------- Status: a word, a dot and a colour (never colour alone) ---------- */
 
-/* ---------- Status badge ---------- */
-
-type Tone = 'amber' | 'sky' | 'emerald' | 'rose' | 'slate'
-
-const toneStyles: Record<Tone, string> = {
-  amber: 'bg-amber-100 text-amber-800',
-  sky: 'bg-sky-100 text-sky-800',
-  emerald: 'bg-emerald-100 text-emerald-800',
-  rose: 'bg-rose-100 text-rose-800',
-  slate: 'bg-slate-100 text-slate-600',
+const statusStyle: Record<string, string> = {
+  OPEN: 'bg-[var(--asked-soft)] text-[var(--asked)]',
+  IN_PROGRESS: 'bg-[var(--held-soft)] text-[var(--held)]',
+  WAITING_ON_EMPLOYEE: 'bg-accent-soft text-accent',
+  RESOLVED: 'bg-[var(--ok-soft)] text-[var(--ok)]',
+  CLOSED: 'bg-[var(--off-soft)] text-[var(--off)]',
+  CANCELLED: 'bg-[var(--off-soft)] text-[var(--off)]',
 }
 
-/** Which colour each workflow status gets. Unknown statuses fall back to grey. */
-const statusTone: Record<string, Tone> = {
-  // waiting
-  PENDING: 'amber', SUBMITTED: 'amber', BOOKED: 'amber', PLACED: 'amber', OPEN: 'amber', REQUESTED: 'amber', DRAFT: 'amber',
-  // in progress
-  IN_PROGRESS: 'sky', IN_SERVICE: 'sky', IN_REPAIR: 'sky', PREPARING: 'sky', ACCEPTED: 'sky', ASSIGNED: 'sky',
-  SCREENING: 'sky', INTERVIEW: 'sky', ORDERED: 'sky', CONFIRMED: 'sky', CHECKED_IN: 'sky', ISSUED: 'sky',
-  // good outcome
-  APPROVED: 'emerald', COMPLETED: 'emerald', DELIVERED: 'emerald', READY: 'emerald', RESOLVED: 'emerald',
-  SELECTED: 'emerald', AVAILABLE: 'emerald', ACTIVE: 'emerald', PUBLISHED: 'emerald', CHECKED_OUT: 'emerald',
-  RETURNED: 'emerald',
-  // bad outcome
-  REJECTED: 'rose', CANCELLED: 'rose', OVERDUE: 'rose', EXPIRED: 'rose',
-  // finished / inactive
-  CLOSED: 'slate',
-}
-
-/** "IN_PROGRESS" -> "In progress" */
-export function statusLabel(status: string): string {
-  const text = status.toLowerCase().replace(/_/g, ' ')
-  return text.charAt(0).toUpperCase() + text.slice(1)
-}
-
-export function StatusBadge({ status }: { status: string }) {
+export function StatusBadge({ status, label }: { status: string; label?: string }) {
   return (
-    <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${toneStyles[statusTone[status] ?? 'slate']}`}>
-      {statusLabel(status)}
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-sm px-2.5 py-1 text-[0.8125rem] font-semibold leading-none ${statusStyle[status] ?? statusStyle.CLOSED}`}>
+      <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+      {label ?? statusLabel(status)}
     </span>
   )
 }
 
-export function Tag({ children, tone = 'slate' }: { children: ReactNode; tone?: 'slate' | 'green' }) {
+/** The priority as a word on a tint (never colour alone). Urgent also gets a mark, so it reads even in greyscale. */
+export function PriorityBadge({ priority }: { priority: string }) {
+  const style =
+    priority === 'CRITICAL'
+      ? 'bg-[var(--bad-soft)] text-[var(--bad)]'
+      : priority === 'HIGH'
+        ? 'bg-[var(--asked-soft)] text-[var(--asked)]'
+        : 'bg-[var(--off-soft)] text-[var(--off)]'
   return (
-    <span
-      className={`inline-flex rounded-md px-2 py-0.5 text-xs font-medium ${
-        tone === 'green' ? 'bg-brand-100 text-brand-800' : 'bg-slate-100 text-slate-600'
-      }`}
-    >
-      {children}
+    <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2.5 py-1 text-[0.8125rem] font-semibold leading-none ${style}`}>
+      {priority === 'CRITICAL' && <span aria-hidden="true">!</span>}
+      {statusLabel(priority)} priority
     </span>
   )
 }
 
-/* ---------- Form field ---------- */
+/* ---------- Form fields: the label is always visible, above the field; the error is under it ---------- */
+
+function describedBy(id: string, error?: string, hint?: string) {
+  return error ? `${id}-error` : hint ? `${id}-hint` : undefined
+}
+
+function Message({ id, error, hint }: { id: string; error?: string; hint?: string }) {
+  if (error) {
+    return (
+      <p id={`${id}-error`} className="mt-1.5 text-sm font-medium text-bad">
+        {error}
+      </p>
+    )
+  }
+  return hint ? (
+    <p id={`${id}-hint`} className="mt-1.5 text-sm text-muted">
+      {hint}
+    </p>
+  ) : null
+}
 
 interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
   label: string
@@ -153,156 +144,37 @@ interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
   hint?: string
 }
 
-export function Field({ label, error, hint, className = '', ...rest }: FieldProps) {
-  const id = useId()
-  const describedBy = error ? `${id}-error` : hint ? `${id}-hint` : undefined
+export function Field({ label, error, hint, className = '', id: givenId, ...rest }: FieldProps) {
+  const generated = useId()
+  const id = givenId ?? generated
   return (
     <div>
-      <label htmlFor={id} className="mb-1 block text-sm font-medium text-slate-700">
+      <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-ink">
         {label}
       </label>
-      <input
-        id={id}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy}
-        {...rest}
-        className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 ${
-          error ? 'border-rose-400' : 'border-slate-300'
-        } ${className}`}
-      />
-      {error ? (
-        <p id={`${id}-error`} className="mt-1 text-xs text-rose-700">
-          {error}
-        </p>
-      ) : hint ? (
-        <p id={`${id}-hint`} className="mt-1 text-xs text-slate-500">
-          {hint}
-        </p>
-      ) : null}
+      <input id={id} aria-invalid={error ? true : undefined} aria-describedby={describedBy(id, error, hint)} {...rest} className={`control ${className}`} />
+      <Message id={id} error={error} hint={hint} />
     </div>
   )
 }
-
-/* ---------- Dialogs ---------- */
-
-interface ModalProps {
-  title: string
-  onClose: () => void
-  children: ReactNode
-}
-
-export function Modal({ title, onClose, children }: ModalProps) {
-  const titleId = useId()
-  const panel = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null
-    panel.current?.querySelector<HTMLElement>('input, select, textarea, button')?.focus()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      previous?.focus()
-    }
-  }, [onClose])
-
-  return (
-    <div
-      className="fixed inset-0 z-40 flex items-end justify-center bg-slate-900/50 p-4 sm:items-center"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-    >
-      <div
-        ref={panel}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl"
-      >
-        <h2 id={titleId} className="text-lg font-semibold text-slate-900">
-          {title}
-        </h2>
-        <div className="mt-4">{children}</div>
-      </div>
-    </div>
-  )
-}
-
-interface ConfirmProps {
-  title: string
-  message: string
-  confirmLabel: string
-  danger?: boolean
-  loading?: boolean
-  onConfirm: () => void
-  onCancel: () => void
-}
-
-export function ConfirmDialog({ title, message, confirmLabel, danger, loading, onConfirm, onCancel }: ConfirmProps) {
-  return (
-    <Modal title={title} onClose={onCancel}>
-      <p className="text-sm text-slate-600">{message}</p>
-      <div className="mt-6 flex justify-end gap-2">
-        <Button variant="secondary" onClick={onCancel} disabled={loading}>
-          Keep it
-        </Button>
-        <Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm} loading={loading}>
-          {confirmLabel}
-        </Button>
-      </div>
-    </Modal>
-  )
-}
-
-/* ---------- Page chrome ---------- */
-
-export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
-  return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-slate-500">{subtitle}</p>}
-      </div>
-      {actions}
-    </div>
-  )
-}
-
-export function formatDate(iso: string | null): string {
-  if (!iso) return '—'
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso))
-}
-
-/* ---------- More form fields ---------- */
-
-const controlClass = (error?: string) =>
-  `w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 ${
-    error ? 'border-rose-400' : 'border-slate-300'
-  }`
 
 interface SelectFieldProps extends SelectHTMLAttributes<HTMLSelectElement> {
   label: string
   error?: string
 }
 
-export function SelectField({ label, error, children, ...rest }: SelectFieldProps) {
-  const id = useId()
+export function SelectField({ label, error, children, id: givenId, ...rest }: SelectFieldProps) {
+  const generated = useId()
+  const id = givenId ?? generated
   return (
     <div>
-      <label htmlFor={id} className="mb-1 block text-sm font-medium text-slate-700">
+      <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-ink">
         {label}
       </label>
-      <select id={id} aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined} {...rest} className={controlClass(error)}>
+      <select id={id} aria-invalid={error ? true : undefined} aria-describedby={describedBy(id, error)} {...rest} className="control">
         {children}
       </select>
-      {error && (
-        <p id={`${id}-error`} className="mt-1 text-xs text-rose-700">
-          {error}
-        </p>
-      )}
+      <Message id={id} error={error} />
     </div>
   )
 }
@@ -313,35 +185,170 @@ interface TextAreaFieldProps extends TextareaHTMLAttributes<HTMLTextAreaElement>
   hint?: string
 }
 
-export function TextAreaField({ label, error, hint, ...rest }: TextAreaFieldProps) {
-  const id = useId()
+export function TextAreaField({ label, error, hint, id: givenId, ...rest }: TextAreaFieldProps) {
+  const generated = useId()
+  const id = givenId ?? generated
   return (
     <div>
-      <label htmlFor={id} className="mb-1 block text-sm font-medium text-slate-700">
+      <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-ink">
         {label}
       </label>
-      <textarea id={id} rows={3} aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined} {...rest} className={controlClass(error)} />
-      {error ? (
-        <p id={`${id}-error`} className="mt-1 text-xs text-rose-700">
-          {error}
-        </p>
-      ) : hint ? (
-        <p className="mt-1 text-xs text-slate-500">{hint}</p>
-      ) : null}
+      <textarea id={id} rows={3} aria-invalid={error ? true : undefined} aria-describedby={describedBy(id, error, hint)} {...rest} className="control" />
+      <Message id={id} error={error} hint={hint} />
     </div>
   )
 }
 
-/* ---------- Formatting ---------- */
+/* ---------- A switch (on/off), 44 px to tap ---------- */
 
-const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 })
-
-export function formatMoney(amount: number): string {
-  return money.format(amount)
+export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (next: boolean) => void; label: string; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className="grid size-11 place-items-center disabled:opacity-50"
+    >
+      <span className={`relative inline-block h-6 w-11 border transition-colors ${checked ? 'border-[var(--accent)] bg-[var(--accent)]' : 'border-line-strong bg-sunken'}`} style={{ borderRadius: 'var(--r-ctl)' }}>
+        <span className={`absolute top-0.5 size-4 bg-surface shadow-none transition-all ${checked ? 'left-[1.375rem]' : 'left-0.5 !bg-muted'}`} style={{ borderRadius: 'var(--r-ctl)' }} />
+      </span>
+    </button>
+  )
 }
 
-/** A date without a time (a calendar date): "12 Oct 2026". */
-export function formatDay(isoDate: string): string {
-  const [y, m, d] = isoDate.split('-').map(Number)
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(y, m - 1, d))
+/* ---------- A group of toggle buttons (filters, views). aria-pressed marks the one that is on. ---------- */
+
+export function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  className = '',
+}: {
+  label: string
+  value: T
+  options: { value: T; label: string }[]
+  onChange: (value: T) => void
+  className?: string
+}) {
+  return (
+    <div role="group" aria-label={label} className={`flex ${className}`}>
+      {options.map((o) => (
+        <button key={o.value || 'all'} type="button" className="tab" aria-pressed={value === o.value} onClick={() => onChange(o.value)}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/* ---------- Dialogs: focus stays inside, the page behind does not scroll, Escape closes ---------- */
+
+const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+
+interface ModalProps {
+  title: string
+  onClose: () => void
+  children: ReactNode
+  /** A dialog sits in the middle (a sheet from the bottom on a phone); a drawer slides in from the right and is wider. */
+  variant?: 'dialog' | 'drawer'
+  /** Clicking outside closes the dialog. Leave it off when the dialog holds something typed, so a stray click cannot throw it away. */
+  dismissOnBackdrop?: boolean
+}
+
+export function Modal({ title, onClose, children, dismissOnBackdrop = false, variant = 'dialog' }: ModalProps) {
+  const titleId = useId()
+  const panel = useRef<HTMLDivElement>(null)
+  const close = useRef(onClose)
+  // Read while rendering, before an autofocused field inside the dialog takes the focus, so Escape can hand it back to the opener.
+  const opener = useRef<HTMLElement | null>(typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null))
+  useEffect(() => {
+    close.current = onClose
+  })
+
+  useEffect(() => {
+    const previous = opener.current
+    const scrollLock = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const first = panel.current?.querySelector<HTMLElement>(FOCUSABLE)
+    ;(first ?? panel.current)?.focus()
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        close.current()
+        return
+      }
+      if (e.key !== 'Tab' || !panel.current) return
+      const items = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null)
+      if (items.length === 0) {
+        e.preventDefault()
+        return
+      }
+      const firstItem = items[0]
+      const lastItem = items[items.length - 1]
+      if (e.shiftKey && document.activeElement === firstItem) {
+        e.preventDefault()
+        lastItem.focus()
+      } else if (!e.shiftKey && document.activeElement === lastItem) {
+        e.preventDefault()
+        firstItem.focus()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.style.overflow = scrollLock
+      previous?.focus()
+    }
+  }, [])
+
+  return (
+    <div
+      className={`fixed inset-0 z-50 flex bg-black/55 ${variant === 'drawer' ? 'items-end justify-end sm:items-stretch' : 'items-end justify-center sm:items-center sm:p-4'}`}
+      onMouseDown={(e) => {
+        if (dismissOnBackdrop && e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className={
+          variant === 'drawer'
+            ? 'sheet-in sm:drawer-in card max-h-[94dvh] w-full max-w-2xl overflow-y-auto rounded-b-none p-5 sm:max-h-none sm:rounded-none sm:border-y-0 sm:border-r-0 sm:p-6'
+            : 'sheet-in card max-h-[92dvh] w-full max-w-lg overflow-y-auto p-6 sm:max-h-[90vh]'
+        }
+      >
+        <h2 id={titleId} className="font-display text-2xl font-semibold text-ink">
+          {title}
+        </h2>
+        <div className="mt-4">{children}</div>
+      </div>
+    </div>
+  )
+}
+
+/* ---------- Page chrome ---------- */
+
+export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
+  return (
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+      <div>
+        <h1 className="font-display text-3xl font-semibold tracking-tight text-ink sm:text-4xl">{title}</h1>
+        {subtitle && <p className="mt-1 max-w-[62ch] text-muted">{subtitle}</p>}
+      </div>
+      {actions}
+    </div>
+  )
+}
+
+/** A small line of fact with a tone: overdue in red, waiting in copper, plain otherwise. The words say it; the colour only helps. */
+export function Chip({ text, tone }: { text: string; tone: 'bad' | 'warn' | 'none' }) {
+  const cls = tone === 'bad' ? 'text-bad font-semibold' : tone === 'warn' ? 'text-[var(--asked)] font-semibold' : 'text-muted'
+  return <span className={`text-sm ${cls}`}>{text}</span>
 }

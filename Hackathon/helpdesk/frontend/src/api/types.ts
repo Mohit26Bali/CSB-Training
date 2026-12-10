@@ -1,22 +1,8 @@
 export type Role = 'EMPLOYEE' | 'SUPPORT_AGENT'
-
-export interface AuthResponse {
-  token: string
-  expiresIn: number
-  username: string
-  fullname: string
-  role: Role
-}
-
-export interface RegisterInput {
-  username: string
-  password: string
-  fullname: string
-}
-
-export type TicketStatus = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED'
+export type TicketStatus = 'OPEN' | 'IN_PROGRESS' | 'WAITING_ON_EMPLOYEE' | 'RESOLVED' | 'CLOSED' | 'CANCELLED'
 export type PriorityName = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
-export type SlaState = 'ON_TRACK' | 'AT_RISK' | 'BREACHED' | 'MET' | 'MISSED'
+export type SlaState = 'ON_TRACK' | 'AT_RISK' | 'BREACHED' | 'PAUSED' | 'MET' | 'MISSED'
+export type EmployeeAction = 'CANCEL' | 'CONFIRM' | 'REOPEN'
 
 export interface Ticket {
   id: number
@@ -40,9 +26,11 @@ export interface Ticket {
   hoursLeft: number
   allowedNext: TicketStatus[]
   commentCount: number
+  reopenUntil: string | null
+  employeeActions: EmployeeAction[]
 }
 
-export interface TicketComment {
+export interface Comment {
   id: number
   authorUsername: string
   authorName: string
@@ -52,9 +40,29 @@ export interface TicketComment {
   createdAt: string
 }
 
+export interface TicketEvent {
+  id: number
+  type: string
+  actorName: string
+  actorRole: Role
+  note: string | null
+  at: string
+}
+
+export interface Attachment {
+  id: number
+  fileName: string
+  contentType: string
+  size: number
+  addedBy: string
+  addedAt: string
+}
+
 export interface TicketDetail {
   ticket: Ticket
-  comments: TicketComment[]
+  comments: Comment[]
+  events: TicketEvent[]
+  attachments: Attachment[]
 }
 
 export interface TicketInput {
@@ -75,12 +83,26 @@ export interface Agent {
   activeTickets: number
 }
 
+export interface Similar {
+  count: number
+  items: Ticket[]
+}
+
+export interface QueueCounts {
+  byStatus: Partial<Record<TicketStatus, number>>
+  total: number
+  active: number
+  overdue: number
+  mine: number
+  unassigned: number
+}
+
 export interface Count {
   name: string
   count: number
 }
 
-export interface Dashboard {
+export interface AgentDashboard {
   open: number
   inProgress: number
   resolved: number
@@ -94,9 +116,34 @@ export interface Dashboard {
   byCategory: Count[]
 }
 
+export interface AuthResponse {
+  token: string
+  expiresIn: number
+  username: string
+  fullname: string
+  role: Role
+}
+
+export interface RegisterInput {
+  username: string
+  password: string
+  fullname: string
+}
+
 export interface QueueFilter {
   status?: TicketStatus
+  active?: boolean
   priority?: PriorityName
   assignee?: string
+  overdue?: boolean
   search?: string
+  page?: number
+  size?: number
+}
+
+export interface MineFilter {
+  status?: TicketStatus
+  search?: string
+  page?: number
+  size?: number
 }

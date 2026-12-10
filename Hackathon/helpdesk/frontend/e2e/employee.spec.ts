@@ -1,0 +1,106 @@
+import { expect, test } from '@playwright/test'
+import { agentToken, api, move, newEmployee, newTicket, signIn } from './helpers'
+
+test('a wrong password says so, in words, and stays on the form', async ({ page }) => {
+  await page.goto('/login')
+  await page.getByLabel('Username').fill('aarav.sharma')
+  await page.getByLabel('Password').fill('not-the-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('alert')).toContainText(/invalid|incorrect|wrong/i)
+})
+
+test('register, raise with field errors, and be told about a similar one', async ({ page }) => {
+  await page.goto('/register')
+  const tag = Date.now().toString(36)
+  await page.getByLabel('Full name').fill(`New Person ${tag}`)
+  await page.getByLabel('Username').fill(`new.${tag}`)
+  await page.getByLabel('Password').fill('password123')
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await expect(page).toHaveURL(/\/tickets$/)
+
+  for (const round of [1, 2]) {
+    await page.goto('/tickets')
+    await page.getByRole('button', { name: 'New ticket' }).click()
+    const d = page.getByRole('dialog')
+    if (round === 1) {
+      await d.getByRole('button', { name: 'Raise ticket' }).click()
+      await expect(d.getByText(/Title is required/i)).toBeVisible()
+    }
+    await d.getByLabel('What is it about?').selectOption('NETWORK')
+    if (round === 2) await expect(d).toContainText('unfinished ticket about this')
+    await d.getByLabel('Title').fill(`Wifi drops ${round}`)
+    await d.getByLabel('What happened?').fill('Every few minutes')
+    await d.getByRole('button', { name: 'Raise ticket' }).click()
+    await expect(page).toHaveURL(/\/tickets\/\d+$/)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(`Wifi drops ${round}`)
+    await expect(page.getByText(/^Due /)).toBeVisible()
+  }
+})
+
+test('answer a question, say it is still broken, then confirm', async ({ page }) => {
+  const person = await newEmployee()
+  const t = await newTicket(person.token)
+  await move(t.id, 'IN_PROGRESS')
+  await api('POST', `/tickets/${t.id}/comments`, await agentToken(), { body: 'Secret staff chatter', internal: true })
+  await move(t.id, 'WAITING_ON_EMPLOYEE', 'What is your desk number?')
+
+  await signIn(page, person.username, person.password, /\/tickets$/)
+  const card = page.getByRole('article', { name: `${t.number}, ${t.title}` })
+  await expect(card).toContainText('We need your answer')
+  await card.getByRole('link', { name: `Open ${t.number}` }).click()
+  const history = page.getByRole('region', { name: 'History' })
+  await expect(history).toContainText('What is your desk number?')
+  await expect(history).not.toContainText('Secret staff chatter')
+  await page.getByLabel('Add a message').fill('Desk 4B')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(history).toContainText('Desk 4B')
+  await expect(page.getByText('In progress').first()).toBeVisible()
+
+  await move(t.id, 'RESOLVED', 'Replaced the cable')
+  await page.reload()
+  await expect(page.getByText('A message does not reopen the ticket')).toBeVisible()
+  await page.getByRole('button', { name: 'It is still broken' }).click()
+  const d = page.getByRole('dialog')
+  await d.getByRole('button', { name: 'Reopen it' }).click()
+  await expect(d.getByText('Say what is still wrong')).toBeVisible()
+  await d.getByLabel('What is still wrong?').fill('Still flickers')
+  await d.getByRole('button', { name: 'Reopen it' }).click()
+  await expect(page.getByRole('region', { name: 'Resolution' })).toHaveCount(0)
+
+  await move(t.id, 'RESOLVED', 'Replaced the monitor')
+  await page.reload()
+  await page.getByRole('button', { name: 'Yes, it is fixed' }).click()
+  await expect(page.getByRole('button', { name: 'Yes, it is fixed' })).toHaveCount(0)
+  await expect(page.getByText('Closed', { exact: true }).first()).toBeVisible()
+})
+
+test('add a file, preview and download it; a wrong kind is refused', async ({ page }) => {
+  const person = await newEmployee()
+  const t = await newTicket(person.token)
+  await signIn(page, person.username, person.password, /\/tickets$/)
+  await page.goto(`/tickets/${t.id}`)
+  const files = page.getByRole('region', { name: 'Files' })
+  const input = files.getByLabel('Add a screenshot or log')
+  await input.setInputFiles({ name: 'run.exe', mimeType: 'application/octet-stream', buffer: Buffer.from([0x4d, 0x5a, 0, 0, 1, 2]) })
+  await expect(files.getByRole('alert')).toBeVisible()
+  await input.setInputFiles({ name: 'error.log', mimeType: 'text/plain', buffer: Buffer.from('line one\nline two\n') })
+  await files.getByRole('button', { name: 'Open: error.txt' }).click()
+  const download = page.waitForEvent('download')
+  await page.getByRole('dialog').getByRole('link', { name: 'Download' }).click()
+  expect((await download).suggestedFilename()).toBe('error.txt')
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).last().click()
+  await expect(page.getByRole('region', { name: 'History' })).toContainText('File added')
+})
+
+test('an open ticket can be cancelled, and the agent pages are closed to employees', async ({ page }) => {
+  const person = await newEmployee()
+  const t = await newTicket(person.token)
+  await signIn(page, person.username, person.password, /\/tickets$/)
+  await page.goto(`/tickets/${t.id}`)
+  await page.getByRole('button', { name: 'Cancel the ticket' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel the ticket' }).click()
+  await expect(page.getByText('Cancelled', { exact: true }).first()).toBeVisible()
+  await expect(page.getByLabel('Add a message')).toHaveCount(0)
+  await page.goto('/agent/queue')
+  await expect(page).toHaveURL(/\/tickets$/)
+})

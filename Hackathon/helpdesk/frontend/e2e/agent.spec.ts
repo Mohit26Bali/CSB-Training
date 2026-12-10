@@ -1,0 +1,86 @@
+import { expect, test, type Page } from '@playwright/test'
+import { api, move, newEmployee, newTicket, signInAgent } from './helpers'
+
+async function find(page: Page, number: string) {
+  await page.goto('/agent/queue?tab=all')
+  await page.getByLabel('Search', { exact: true }).fill(number)
+  await expect(page.getByRole('link', { name: new RegExp(`^Open ${number},`) })).toBeVisible()
+}
+
+test('start from the queue, ask a question, resolve, and closing early needs a reason', async ({ page }) => {
+  const person = await newEmployee()
+  const t = await newTicket(person.token)
+  await signInAgent(page)
+  await find(page, t.number)
+  await page.getByRole('button', { name: `Start work on ${t.number}` }).click()
+  await expect(page.getByRole('button', { name: `Start work on ${t.number}` })).toHaveCount(0)
+  await page.getByRole('link', { name: new RegExp(`^Open ${t.number},`) }).click()
+
+  const actions = page.getByRole('group', { name: 'Actions' })
+  const d = page.getByRole('dialog')
+  await actions.getByRole('button', { name: 'Ask the employee' }).click()
+  await d.getByRole('button', { name: 'Send the question' }).click()
+  await expect(d.getByText('Say what you need from the employee')).toBeVisible()
+  await d.getByLabel('What do you need from them?').fill('Asset tag?')
+  await d.getByRole('button', { name: 'Send the question' }).click()
+  await expect(page.getByText(/Clock paused/)).toBeVisible()
+
+  await actions.getByRole('button', { name: 'Resume work' }).click()
+  await d.getByRole('button', { name: 'Save' }).click()
+  await actions.getByRole('button', { name: 'Resolve' }).click()
+  await d.getByLabel('How was it fixed?').fill('New charger')
+  await d.getByRole('button', { name: 'Mark resolved' }).click()
+  await expect(page.getByRole('region', { name: 'Resolution' })).toContainText('New charger')
+
+  await actions.getByRole('button', { name: 'Close' }).click()
+  await d.getByRole('button', { name: 'Close it' }).click()
+  await expect(d.getByText(/Give a reason to close it now/)).toBeVisible()
+  await d.getByLabel('Reason for closing').fill('Confirmed by phone')
+  await d.getByRole('button', { name: 'Close it' }).click()
+  await expect(page.getByText('Closed', { exact: true }).first()).toBeVisible()
+})
+
+test('resolving a colleague’s ticket asks for a tick', async ({ page }) => {
+  const person = await newEmployee()
+  const t = await newTicket(person.token)
+  await move(t.id, 'IN_PROGRESS', '', 'sanjay.rao')
+  await signInAgent(page)
+  await page.goto(`/tickets/${t.id}`)
+  await page.getByRole('group', { name: 'Actions' }).getByRole('button', { name: 'Resolve' }).click()
+  const d = page.getByRole('dialog')
+  await d.getByLabel('How was it fixed?').fill('Sorted')
+  await expect(d.getByRole('button', { name: 'Mark resolved' })).toBeDisabled()
+  await d.getByLabel('Resolve it anyway').check()
+  await d.getByRole('button', { name: 'Mark resolved' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('correct the priority and category, write a private note and reassign', async ({ page }) => {
+  const person = await newEmployee()
+  const t = await newTicket(person.token, { priority: 'HIGH' })
+  await signInAgent(page)
+  await page.goto(`/tickets/${t.id}`)
+  const history = page.getByRole('region', { name: 'History' })
+  await page.getByLabel('Priority').selectOption('LOW')
+  await expect(history).toContainText('priority high → low')
+  await page.getByLabel('Reply to the employee').fill('Check the vendor warranty')
+  await page.getByLabel('Internal: the employee will not see it').check()
+  await page.getByRole('button', { name: 'Save the note' }).click()
+  await expect(history).toContainText('Internal note')
+  await page.getByLabel('Category').selectOption('SOFTWARE')
+  await expect(history).toContainText('category hardware → software')
+  await page.getByLabel('Assigned to').selectOption('sanjay.rao')
+  await expect(page.getByText('Looked after by Sanjay Rao.')).toBeVisible()
+  const seen = await api('GET', `/tickets/${t.id}`, person.token)
+  expect(JSON.stringify(seen)).not.toContain('warranty')
+})
+
+test('the dashboard links through, overdue can be filtered and the queue is paged', async ({ page }) => {
+  await signInAgent(page)
+  await page.getByRole('link', { name: /^Overdue/ }).click()
+  await expect(page).toHaveURL(/overdue=true/)
+  await expect(page.getByText(/^Overdue:/).first()).toBeVisible()
+  await page.goto('/agent/queue?tab=all')
+  await expect(page.getByRole('button', { name: /^Everything\s*\(\d+\)/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'Next page' })).toBeEnabled()
+})
