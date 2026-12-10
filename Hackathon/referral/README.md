@@ -33,47 +33,51 @@ Without the profile the app needs `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET`,
 
 ## Features
 
-- **Employee:** browse open positions (search by title, team, location or skill, and filter by skill); refer a candidate with name, email, optional phone, resume link and a note; track every referral on a pipeline view with the recruiter's notes.
-- **Recruiter:** create jobs as drafts, edit, publish, close (and reopen) them; review referrals by stage, job or text; move a referral one stage at a time (SUBMITTED → SCREENING → INTERVIEW → SELECTED) or reject it, with an optional note; a dashboard with referral counts per stage and per job, open jobs and hires.
-- Search jobs by skill, a recruiter dashboard and referral counts (the case's bonus features).
+- **Employee:** browse open roles (search, skill filter, pages); refer someone with their details, a resume link or PDF, and their agreement; tabs, search and pages over your referrals; a referral page with its history, the recruiter's messages, resume upload and withdraw.
+- **Recruiter:** jobs as drafts, published and closed, with a number of openings; a paged referral list with counts per stage, job filter and search; move a referral one stage at a time with a message for the referrer and a private note; see where else the same person was referred; a dashboard that links into the list.
+- Light and dark mode, phone to desktop, keyboard friendly, checked with axe against WCAG 2.2 AA.
 
 ## Business rules
 
 | Rule | Result |
 |---|---|
-| Only PUBLISHED jobs accept referrals (drafts and closed jobs do not, and drafts are invisible to employees) | `400` |
-| A candidate cannot be referred twice for the same job, even by a different employee (email compared ignoring case; also a unique constraint) | `409` |
-| Only recruiters change a referral's status | `403` for employees |
-| The pipeline moves one step at a time: no skipping, no repeating, no going back; REJECTED is possible from any unfinished stage | `409`, the message lists what is allowed |
-| SELECTED and REJECTED are final | `409` |
-| Closing a job stops new referrals; existing referrals can still be processed. A closed job can be reopened | `400` for new referrals |
-| Employees see only their own referrals; recruiters cannot refer | `403` / filtered by user |
-| Name and a valid email are mandatory; phone and resume link are validated when given | `400` with a field error each |
+| Only PUBLISHED jobs accept referrals; drafts are invisible to employees | `400` |
+| A candidate is referred once per job (email ignoring case), except again after a withdrawal | `409` |
+| The referrer confirms the candidate agreed; the time is stored | `400` field error |
+| SUBMITTED → SCREENING → INTERVIEW → SELECTED, one step at a time; REJECTED from any unfinished stage | `409` |
+| A rejection needs a message to the referrer | `400` field error |
+| The referrer may withdraw an unfinished referral; SELECTED, REJECTED and WITHDRAWN are final | `409` |
+| A job closes by itself when its openings are filled; more cannot be selected, and it cannot be republished until openings are added | `409` |
+| A resume upload is a PDF up to 5 MB, recognised by content; its owner and recruiters can read it | `400` field error |
+| Private notes are only ever sent to recruiters; employees see only their own referrals | `404` / `403` |
 
-**Concurrency:** referring the same candidate from several tabs or by several employees at once creates one referral (the unique constraint settles the race and the losers get a clear `409`); every status change locks the referral row under `READ_COMMITTED`, so two recruiters cannot both advance the same referral. The tests check both with parallel threads.
+**Concurrency:** referring and moving both lock the job first, then the referral, so a job cannot be closed or filled halfway through a referral, two selections cannot take the last opening, and two recruiters cannot move one referral. The tests run these in parallel.
 
-Each referral response includes `allowedNext`, the statuses it can move to (the next stage first, `REJECTED` last), so the UI only offers legal moves.
+A referral's number (REF-1042) is its id plus 1000.
 
 ## API
 
-All endpoints except login and register need `Authorization: Bearer <token>`.
+All endpoints except login, register and health need `Authorization: Bearer <token>`. Lists take `page` (from 0) and `size`.
 
 | Method | URL | Role | Purpose |
 |---|---|---|---|
-| POST | /api/auth/login | public | Log in, returns a token |
-| POST | /api/auth/register | public | Create an account (always the lowest role) |
+| GET | /api/health | public | Is the service up |
+| POST | /api/auth/login, /api/auth/register | public | Token; new accounts are always employees |
 | GET | /api/auth/me | any | Current user |
 | GET | /api/jobs?search=&skill= | any | Published jobs |
-| GET | /api/jobs/skills | any | Skills used by published jobs |
-| POST | /api/referrals | EMPLOYEE | Refer `{jobId, candidateName, candidateEmail, candidatePhone?, resumeUrl?, notes?}` |
-| GET | /api/referrals/my?status= | EMPLOYEE | Own referrals |
-| GET | /api/recruiter/jobs?status= | RECRUITER | All jobs with referral counts |
-| POST | /api/recruiter/jobs | RECRUITER | Create a draft `{title, department, location, description, skills[]}` |
-| PUT | /api/recruiter/jobs/{id} | RECRUITER | Edit a job |
-| PUT | /api/recruiter/jobs/{id}/publish | RECRUITER | Publish (or reopen) a job |
-| PUT | /api/recruiter/jobs/{id}/close | RECRUITER | Close a published job |
+| GET | /api/jobs/skills | any | Skills of published jobs |
+| POST | /api/referrals | EMPLOYEE | `{jobId, candidateName, candidateEmail, candidatePhone?, resumeUrl?, notes?, candidateConsent}` |
+| GET | /api/referrals/my?status=&search= | EMPLOYEE | Own referrals |
+| GET | /api/referrals/my/summary | EMPLOYEE | Count per stage |
+| GET | /api/referrals/{id} | owner | Referral and history |
+| POST | /api/referrals/{id}/withdraw | owner | `{reason?}` |
+| POST, GET | /api/referrals/{id}/resume | owner | Upload the PDF as the raw request body; download |
+| GET | /api/recruiter/jobs?status=&search= | RECRUITER | All jobs with counts |
+| POST, PUT | /api/recruiter/jobs, /api/recruiter/jobs/{id} | RECRUITER | `{title, department, location, description, skills[], openings?}` |
+| PUT | /api/recruiter/jobs/{id}/publish, /close | RECRUITER | Publish or close |
 | GET | /api/recruiter/referrals?jobId=&status=&search= | RECRUITER | Referrals |
-| PUT | /api/recruiter/referrals/{id}/status | RECRUITER | Move `{status, note?}` |
+| GET | /api/recruiter/referrals/{id}, /{id}/resume | RECRUITER | History with private notes; the PDF |
+| PUT | /api/recruiter/referrals/{id}/status | RECRUITER | `{status, note?, privateNote?}` |
 | GET | /api/recruiter/dashboard | RECRUITER | Counts per stage and per job |
 
 Errors share one shape, and validation errors list each bad field so the UI can mark the right input:
@@ -90,50 +94,45 @@ React (5109) / Postman  ->  Controller  ->  Service  ->  Repository  ->  MySQL
 
 ```
 backend/src/main/java/com/hackathon/referral
-├── config        SecurityConfig (JWT filter chain, CORS), DataInitializer (demo data)
-├── security      JwtService, JwtAuthenticationFilter, JSON 401/403 handlers
-├── controller    AuthController, JobController (everyone), ReferralController (employee), RecruiterController
-├── service       JobService, ReferralService (pipeline rules, dashboard), AuthService, LoginAttemptService
-├── repo          UserRepository, JobRepository (row lock), ReferralRepository (row lock)
-├── entity        User, Job, Referral, Role, JobStatus, ReferralStatus (knows its legal next stages)
+├── config        security, clock, schema upgrade, history backfill, demo data
+├── security      JWT service and filter, request ids, JSON 401/403 handlers
+├── controller    auth, jobs, referrals (employee), recruiter, health
+├── service       JobService, ReferralService (pipeline, history, resumes, dashboard), AuthService, LoginAttemptService
+├── repo          Spring Data repositories (row locks, paged queries, counts)
+├── entity        User, Job, Referral, ReferralEvent, ResumeFile and the enums
 ├── dto           requests and responses, ErrorResponse
 └── exception     GlobalExceptionHandler and the business exceptions
-frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav, demo accounts)
+frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav) · devAccounts.ts (development only)
 ```
 
-Controllers handle HTTP only, services hold the business rules, repositories only query.
-Data processing in the services uses Java Streams. Tables are created by Hibernate: `users`, `jobs` (status, skills) and `referrals` (job and referrer FKs, **UNIQUE (job, candidate email)**, status, recruiter note).
+Controllers handle HTTP only, services hold the business rules, repositories filter, page and count in the database. Hibernate creates the tables. On an existing MySQL database, old native `ENUM` columns are converted to text once at startup (**try this on a copy first**), and older referrals get a basic history.
 
 ## Tests
 
 ```bash
-cd backend
-./mvnw test        # 28 tests on in-memory H2 (no MySQL needed): publishing rules, duplicates, the pipeline, search by skill, roles, dashboard, concurrency
+cd backend && ./mvnw test      # 44 tests on in-memory H2: pipeline, roles, history, openings, files, parallel changes
+cd frontend && npm test        # unit tests
+cd frontend && npm run e2e     # browser tests; starts its own H2 backend (ports 8109 and 5109 must be free), uses installed Edge
 ```
 
-API walkthrough with the Postman CLI (backend must be running; the run is repeatable):
+The browser tests cover both roles, four screen widths, keyboard use and axe (light and dark).
+
+API walkthrough with the Postman CLI (backend must be running; the run is repeatable): 64 requests, 102 assertions.
 
 ```bash
 postman collection run docs/postman/Referral.postman_collection.json
 ```
 
-It runs 49 requests (78 assertions). It registers a fresh employee and uses unique job titles and candidate emails, so it can be run many times. You can also import the file into the Postman app.
-
 ## Configuration
 
 Environment variables override the defaults in `application.properties`:
 `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET` (32+ characters) are required: the app names any that is missing and stops. The `dev`
-profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data).
-
-## Images
-
-The login-page photos in `frontend/public/hero` come from [Pexels](https://www.pexels.com) (free licence)
-and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `PEXELS_API_KEY`).
+profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data), `APP_TIMEZONE` (default `Asia/Kolkata`).
 
 ## Known limitations
 
-- Resumes are links, not uploads.
-- There is no referral bonus tracking or notification email when a referral changes stage.
-- Searching and filtering is done in memory (Java Streams), which is fine for one company's open roles but would need paging at scale.
+- No notification emails and no referral bonus tracking.
+- Uploaded resumes are stored in the database and are not virus-scanned.
+- There is no way to delete a candidate's data on request.
 - Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.
