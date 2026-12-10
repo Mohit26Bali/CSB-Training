@@ -1,5 +1,8 @@
 package com.hackathon.helpdesk.controller;
 
+import com.hackathon.helpdesk.dto.QueueCounts;
+import com.hackathon.helpdesk.dto.TriageRequest;
+
 import java.util.List;
 
 import org.springframework.security.core.Authentication;
@@ -33,10 +36,22 @@ public class AgentController {
     }
 
     @GetMapping("/tickets")
-    public List<TicketResponse> queue(@RequestParam(required = false) TicketStatus status, @RequestParam(required = false) Priority priority,
-                                      @RequestParam(required = false) String assignee, @RequestParam(required = false) String search,
+    public List<TicketResponse> queue(@RequestParam(required = false) TicketStatus status, @RequestParam(required = false, defaultValue = "false") boolean active,
+                                      @RequestParam(required = false) Priority priority, @RequestParam(required = false) String assignee,
+                                      @RequestParam(required = false, defaultValue = "false") boolean overdue, @RequestParam(required = false) String search,
+                                      @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
                                       Authentication authentication) {
-        return service.queue(authentication.getName(), status, priority, assignee, search);
+        return service.queue(authentication.getName(), status, active, priority, assignee, overdue, search, page, size);
+    }
+
+    @GetMapping("/tickets/counts")
+    public QueueCounts counts(Authentication authentication) {
+        return service.counts(authentication.getName());
+    }
+
+    @PutMapping("/tickets/{id}/triage")
+    public TicketResponse triage(@PathVariable Long id, @RequestBody TriageRequest body, Authentication authentication) {
+        return service.triage(id, body.category(), body.priority(), authentication.getName());
     }
 
     @PutMapping("/tickets/{id}/assign")
@@ -46,7 +61,7 @@ public class AgentController {
 
     @PutMapping("/tickets/{id}/status")
     public TicketResponse status(@PathVariable Long id, @Valid @RequestBody StatusRequest body, Authentication authentication) {
-        return service.updateStatus(id, body.status(), body.note(), authentication.getName());
+        return service.updateStatus(id, body.status(), body.note(), Boolean.TRUE.equals(body.confirmNotMine()), authentication.getName());
     }
 
     @GetMapping("/agents")

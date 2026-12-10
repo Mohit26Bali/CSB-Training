@@ -28,6 +28,7 @@ import com.hackathon.helpdesk.repo.UserRepository;
  * Idempotent: users only when missing, tickets only when there are none.
  */
 @Component
+@org.springframework.core.annotation.Order(10)
 @ConditionalOnProperty(name = "app.seed.enabled", havingValue = "true")
 public class DataInitializer implements CommandLineRunner {
 
@@ -100,7 +101,12 @@ public class DataInitializer implements CommandLineRunner {
     private final TicketCommentRepository comments;
     private final PasswordEncoder encoder;
 
-    public DataInitializer(UserRepository users, TicketRepository tickets, TicketCommentRepository comments, PasswordEncoder encoder) {
+    private final java.time.Clock clock;
+    private final Sla sla;
+
+    public DataInitializer(UserRepository users, TicketRepository tickets, TicketCommentRepository comments, PasswordEncoder encoder, java.time.Clock clock, Sla sla) {
+        this.clock = clock;
+        this.sla = sla;
         this.users = users;
         this.tickets = tickets;
         this.comments = comments;
@@ -125,17 +131,19 @@ public class DataInitializer implements CommandLineRunner {
 
     private void seedTickets() {
         Random random = new Random(14);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         List<User> employees = EMPLOYEES.stream().map(e -> users.findByUsername(e[0]).orElseThrow()).toList();
         List<User> agents = AGENTS.stream().map(a -> users.findByUsername(a[0]).orElseThrow()).toList();
 
-        // status of each of the 36 tickets: 7 open, 9 in progress, 7 resolved, 13 closed; aarav gets indexes 0, 7, 16, 23
+        // status of each of the 39 tickets: 7 open, 9 in progress, 7 resolved, 13 closed, 2 waiting, 1 cancelled; aarav gets indexes 0, 7, 16, 23, 36
         List<TicketStatus> plan = new ArrayList<>();
         for (int i = 0; i < 7; i++) plan.add(TicketStatus.OPEN);
         for (int i = 0; i < 9; i++) plan.add(TicketStatus.IN_PROGRESS);
         for (int i = 0; i < 7; i++) plan.add(TicketStatus.RESOLVED);
         for (int i = 0; i < 13; i++) plan.add(TicketStatus.CLOSED);
-        int[] aaravAt = { 0, 7, 16, 23 };
+        for (int i = 0; i < 2; i++) plan.add(TicketStatus.WAITING_ON_EMPLOYEE);
+        plan.add(TicketStatus.CANCELLED);
+        int[] aaravAt = { 0, 7, 16, 23, 36 };
         // hours since creation for the open tickets: a mix of on-track, at-risk and breached
         int[] openAges = { 1, 3, 20, 7, 30, 60, 2 };
 
@@ -145,7 +153,7 @@ public class DataInitializer implements CommandLineRunner {
             Object[] issue = ISSUES.get(i % ISSUES.size());
             Priority priority = (Priority) issue[3];
             TicketStatus status = plan.get(i);
-            boolean aarav = i == aaravAt[0] || i == aaravAt[1] || i == aaravAt[2] || i == aaravAt[3];
+            boolean aarav = i == aaravAt[0] || i == aaravAt[1] || i == aaravAt[2] || i == aaravAt[3] || i == aaravAt[4];
             User requester = aarav ? employees.get(0) : employees.get(1 + random.nextInt(employees.size() - 1));
             Ticket t = new Ticket((String) issue[0], (String) issue[1], (Category) issue[2], priority, requester);
 
@@ -154,13 +162,19 @@ public class DataInitializer implements CommandLineRunner {
                 case IN_PROGRESS -> 2 + random.nextInt(40);
                 case RESOLVED -> 24 + random.nextInt(96);
                 case CLOSED -> 96 + random.nextInt(500);
+                case WAITING_ON_EMPLOYEE -> 5 + random.nextInt(20);
+                case CANCELLED -> 50;
             };
             t.startedAt(now.minusHours(age));
-            if (status != TicketStatus.OPEN) {
-                t.assignTo(agents.get(random.nextInt(agents.size())));
+            t.setDueAt(sla.due(priority, t.getCreatedAt(), 0));
+            if (status != TicketStatus.OPEN && status != TicketStatus.CANCELLED) {
+                t.assignTo(agents.get(random.nextInt(agents.size())), t.getCreatedAt());
             }
             if (status == TicketStatus.IN_PROGRESS) {
                 t.forceStatus(TicketStatus.IN_PROGRESS);
+            }
+            if (status == TicketStatus.WAITING_ON_EMPLOYEE || status == TicketStatus.CANCELLED) {
+                t.moveTo(status, null, t.getCreatedAt().plusHours(2));
             }
             if (status == TicketStatus.RESOLVED || status == TicketStatus.CLOSED) {
                 // some are fixed inside the SLA, a few miss it
@@ -174,7 +188,7 @@ public class DataInitializer implements CommandLineRunner {
             }
             t.setUpdatedAt(now.minusHours(Math.max(0, age - 1)));
             toSave.add(t);
-            if (status != TicketStatus.OPEN) {
+            if (status != TicketStatus.OPEN && status != TicketStatus.CANCELLED) {
                 pendingComments.add(new Object[] { t, status });
             }
         }

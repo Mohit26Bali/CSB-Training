@@ -28,16 +28,19 @@ public class Ticket {
     @Column(nullable = false, length = 2000)
     private String description;
 
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.VARCHAR)
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 10)
+    @Column(nullable = false, length = 30)
     private Category category;
 
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.VARCHAR)
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 10)
+    @Column(nullable = false, length = 30)
     private Priority priority;
 
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.VARCHAR)
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 12)
+    @Column(nullable = false, length = 30)
     private TicketStatus status = TicketStatus.OPEN;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -82,27 +85,76 @@ public class Ticket {
         this.dueAt = when.plusHours(priority.getSlaHours());
     }
 
-    public void assignTo(User agent) {
+    /** When the current SLA clock started; empty means when the ticket was raised. A reopened ticket starts a new one. */
+    private LocalDateTime slaStart;
+
+    /** Counted minutes the clock has been paused while waiting for the employee. */
+    private Long pausedMinutes;
+
+    private LocalDateTime waitingSince;
+
+    public void assignTo(User agent, LocalDateTime now) {
         this.assignee = agent;
-        touch();
+        touch(now);
     }
 
-    public void moveTo(TicketStatus next, String note) {
+    public void moveTo(TicketStatus next, String note, LocalDateTime now) {
         this.status = next;
-        LocalDateTime now = LocalDateTime.now();
+        waitingSince = next == TicketStatus.WAITING_ON_EMPLOYEE ? now : null;
         if (next == TicketStatus.RESOLVED) {
             this.resolvedAt = now;
             this.resolution = note;
-        } else if (next == TicketStatus.CLOSED) {
+        } else if (next == TicketStatus.CLOSED || next == TicketStatus.CANCELLED) {
             this.closedAt = now;
-        } else if (next == TicketStatus.IN_PROGRESS) {
-            this.resolvedAt = null; // reopened after a fix that did not hold
         }
-        touch();
+        touch(now);
     }
 
-    public void touch() {
-        this.updatedAt = LocalDateTime.now();
+    /** The waiting time is over: remember it and move the deadline. */
+    public void resumeClock(long waitedMinutes, LocalDateTime newDue) {
+        this.pausedMinutes = getPausedMinutes() + waitedMinutes;
+        this.dueAt = newDue;
+        this.waitingSince = null;
+    }
+
+    /** Back to work on a fix that did not hold: a new SLA clock, and the old answer no longer applies (the history keeps it). */
+    public void reopen(LocalDateTime newDue, LocalDateTime now) {
+        this.status = TicketStatus.IN_PROGRESS;
+        this.resolvedAt = null;
+        this.resolution = null;
+        this.slaStart = now;
+        this.pausedMinutes = 0L;
+        this.waitingSince = null;
+        this.dueAt = newDue;
+        touch(now);
+    }
+
+    /** An agent corrects what the employee chose. */
+    public void triage(Category category, Priority priority, LocalDateTime newDue, LocalDateTime now) {
+        this.category = category;
+        this.priority = priority;
+        this.dueAt = newDue;
+        touch(now);
+    }
+
+    public void touch(LocalDateTime now) {
+        this.updatedAt = now;
+    }
+
+    public LocalDateTime getSlaStart() {
+        return slaStart == null ? createdAt : slaStart;
+    }
+
+    public long getPausedMinutes() {
+        return pausedMinutes == null ? 0 : pausedMinutes;
+    }
+
+    public LocalDateTime getWaitingSince() {
+        return waitingSince;
+    }
+
+    public void setDueAt(LocalDateTime dueAt) {
+        this.dueAt = dueAt;
     }
 
     public Long getId() {

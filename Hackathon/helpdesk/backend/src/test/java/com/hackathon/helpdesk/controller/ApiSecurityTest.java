@@ -33,6 +33,8 @@ class ApiSecurityTest {
     @Autowired UserRepository users;
     @Autowired TicketRepository tickets;
     @Autowired TicketCommentRepository comments;
+    @Autowired com.hackathon.helpdesk.repo.TicketEventRepository events;
+    @Autowired com.hackathon.helpdesk.repo.AttachmentRepository files;
     @Autowired PasswordEncoder encoder;
     @Autowired JwtService jwt;
 
@@ -44,6 +46,8 @@ class ApiSecurityTest {
     @BeforeEach
     void setUp() {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        files.deleteAll();
+        events.deleteAll();
         comments.deleteAll();
         tickets.deleteAll();
         users.deleteAll();
@@ -128,7 +132,7 @@ class ApiSecurityTest {
                 .content("{\"status\":\"RESOLVED\",\"note\":\"Replaced the cable\"}")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.resolution").value("Replaced the cable")).andExpect(jsonPath("$.slaState").value("MET"));
         mvc.perform(put("/api/agent/tickets/" + id + "/status").header("Authorization", agent).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"status\":\"CLOSED\"}")).andExpect(status().isOk());
+                .content("{\"status\":\"CLOSED\",\"note\":\"Confirmed by phone\"}")).andExpect(status().isOk());
         mvc.perform(put("/api/agent/tickets/" + id + "/status").header("Authorization", agent).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"IN_PROGRESS\"}")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("cannot be reopened")));

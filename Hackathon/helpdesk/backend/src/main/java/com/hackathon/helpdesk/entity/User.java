@@ -26,6 +26,7 @@ public class User {
 	@Column(nullable = false)
 	private String fullname;
 
+	@org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.VARCHAR)
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false)
 	private Role role;

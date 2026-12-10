@@ -51,10 +51,14 @@ class TicketServiceTest {
     @Autowired TicketService service;
     @Autowired TicketRepository tickets;
     @Autowired TicketCommentRepository comments;
+    @Autowired com.hackathon.helpdesk.repo.TicketEventRepository events;
+    @Autowired com.hackathon.helpdesk.repo.AttachmentRepository files;
     @Autowired UserRepository users;
 
     @BeforeEach
     void setUp() {
+        files.deleteAll();
+        events.deleteAll();
         comments.deleteAll();
         tickets.deleteAll();
         users.deleteAll();
@@ -168,7 +172,7 @@ class TicketServiceTest {
         assertThrows(ForbiddenActionException.class, () -> service.comment(t.id(), "emp1", false, "secret", true));
         status(t.id(), "in_progress", null);
         status(t.id(), "resolved", "Fixed");
-        status(t.id(), "closed", null);
+        status(t.id(), "closed", "Confirmed by phone");
         loginAs("emp1", Role.EMPLOYEE);
         assertThrows(InvalidStatusException.class, () -> service.comment(t.id(), "emp1", false, "thanks", false));
     }
@@ -182,7 +186,7 @@ class TicketServiceTest {
         TicketResponse started = status(t.id(), "IN_PROGRESS", null);
         assertEquals("IN_PROGRESS", started.status());
         assertEquals("agent1", started.assigneeUsername());
-        assertEquals(List.of("RESOLVED"), started.allowedNext());
+        assertEquals(List.of("RESOLVED", "WAITING_ON_EMPLOYEE"), started.allowedNext());
     }
 
     @Test
@@ -209,7 +213,7 @@ class TicketServiceTest {
         assertEquals("IN_PROGRESS", reopened.status());
         assertNull(reopened.resolvedAt());
         status(t.id(), "resolved", "Raised the pool size");
-        TicketResponse closed = status(t.id(), "closed", null);
+        TicketResponse closed = status(t.id(), "closed", "Confirmed by phone");
         assertEquals("CLOSED", closed.status());
         assertEquals(List.of(), closed.allowedNext());
         InvalidStatusException ex = assertThrows(InvalidStatusException.class, () -> status(t.id(), "in_progress", null));
@@ -238,7 +242,8 @@ class TicketServiceTest {
         loginAs("agent1", Role.SUPPORT_AGENT);
         assertThrows(BusinessRuleException.class, () -> service.assign(t.id(), null));
         assertEquals("agent2", service.assign(t.id(), "agent2").assigneeUsername());
-        status(t.id(), "resolved", "Replaced");
+        loginAs("agent1", Role.SUPPORT_AGENT);
+        service.updateStatus(t.id(), "resolved", "Replaced", true, "agent1"); // a colleague's ticket, confirmed
         loginAs("agent1", Role.SUPPORT_AGENT);
         assertThrows(InvalidStatusException.class, () -> service.assign(t.id(), "agent1"));
     }
@@ -340,7 +345,7 @@ class TicketServiceTest {
                 try {
                     service.updateStatus(t.id(), "in_progress", null, i % 2 == 0 ? "agent1" : "agent2");
                     return true;
-                } catch (InvalidStatusException ex) {
+                } catch (InvalidStatusException | com.hackathon.helpdesk.exception.ConflictException ex) {
                     return false;
                 } finally {
                     SecurityContextHolder.clearContext();
@@ -363,7 +368,7 @@ class TicketServiceTest {
                 try {
                     service.updateStatus(t.id(), "resolved", "Fixed by agent" + (i + 1), "agent" + (i + 1));
                     return true;
-                } catch (InvalidStatusException ex) {
+                } catch (InvalidStatusException | com.hackathon.helpdesk.exception.ConflictException ex) {
                     return false;
                 } finally {
                     SecurityContextHolder.clearContext();
