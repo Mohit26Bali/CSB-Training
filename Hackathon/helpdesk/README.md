@@ -34,47 +34,54 @@ Without the profile the app needs `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET`,
 
 ## Features
 
-- **Employee:** raise a ticket (title, details, category, priority; the form shows the fix-within hours for each priority); see own tickets with filter by status and search by title or reference (HD-1042); open a ticket to follow progress on a OPEN, IN PROGRESS, RESOLVED, CLOSED tracker, read the resolution and reply in the conversation.
-- **Support agent:** a queue ordered by urgency (tickets closest to, or past, their SLA deadline first) with filters for status, priority and assignee (anyone, me, unassigned, a named agent) and search; start work in one click; assign and reassign; move a ticket along the status flow; reply to the employee or leave internal notes only agents see; a dashboard with unassigned, mine, past SLA, at risk, average time to resolve, and breakdowns by priority and category.
-- Priority filtering, ticket search and an SLA indicator (the case's bonus features).
+- **Employee:** raise a ticket (the form shows the fix-within time for each priority and points out your unfinished tickets about the same thing); tabs, search and pages over your own tickets; a ticket page with the conversation and full history, up to three attached files with preview and download, and clear actions: cancel while open, confirm a fix, or say it is still broken.
+- **Support agent:** a paged queue ordered by deadline, with tabs and counts, filters for priority, assignee and overdue, search, and start work in one click; assign, correct priority and category, ask the employee a question, resolve, close; internal notes only agents see; a dashboard whose figures link into the queue.
+- Light and dark mode, phone to desktop, keyboard friendly, checked with axe against WCAG 2.2 AA.
 
 ## Business rules
 
 | Rule | Result |
 |---|---|
-| Title, description, category and priority are mandatory; unknown categories and priorities are refused | `400` with a field error each |
-| Only agents change the assignment or the status; only employees raise tickets and only on their own behalf | `403` |
-| The flow is OPEN, IN_PROGRESS, RESOLVED, CLOSED, one step at a time; a resolved ticket may go back to IN_PROGRESS if the fix did not hold | `409`, the message lists what is allowed |
-| Closed tickets cannot be reopened, reassigned or commented on | `409` |
-| Resolving needs a note describing the fix, which the employee sees as the resolution | `400` field error |
-| Starting work takes the ticket for the agent if nobody owns it; work in progress cannot be left without an owner; only agents can be assignees | automatic / `400` |
-| An employee sees only their own tickets and never the internal notes | `403` / filtered |
-| SLA hours by priority: critical 4, high 8, medium 24, low 72. State: on track, at risk (under a quarter of the time left), breached; once resolved: met or missed | computed |
+| Title, description, category and priority are mandatory; unknown values are refused | `400` with a field error each |
+| Only agents assign, move or triage a ticket; employees raise only on their own behalf and see only their own, never internal notes | `403` / filtered |
+| OPEN → IN_PROGRESS → RESOLVED → CLOSED, with `WAITING_ON_EMPLOYEE` as a side step; an employee may cancel an OPEN ticket | `409`, the message lists what is allowed |
+| Resolving needs a note (the resolution); asking the employee needs the question | `400` field error |
+| The deadline clock pauses while waiting for the employee; their reply resumes work | automatic |
+| A resolved ticket can be confirmed (closes it) or, for 5 days, reopened with a reason; reopening starts a new deadline. A comment alone does not reopen it | `409` after the window |
+| An agent closing before those 5 days are over must give a reason | `400` field error |
+| Resolving a ticket assigned to a colleague needs a confirmation | `409` |
+| Deadline by priority: critical 4 h around the clock; high 8, medium 24, low 72 **working** hours (Monday to Friday, 09:00 to 18:00, `app.timezone`) | computed |
+| Closed and cancelled tickets take no more changes or comments | `409` |
+| Attachments: PNG, JPEG, PDF or text, up to 5 MB, three per ticket, recognised by content, not by name | `400` field error |
 
-**Concurrency:** every status, assignment and comment change locks the ticket row (under `READ_COMMITTED`), so when several agents click Start or two agents resolve the same ticket, exactly one wins and the others get a clear `409`. The tests check both with parallel threads.
+**Concurrency:** every change locks the ticket row (under `READ_COMMITTED`), so when two people act on one ticket exactly one wins and the other gets a clear `409`. The tests check this with parallel threads.
 
-The reference (HD-1042) is the ticket id plus 1000, so it never needs a separate counter.
-One page, `/tickets/{id}`, serves both roles: agents get the assignment and status controls on it, employees do not.
+The reference (HD-1042) is the ticket id plus 1000, so it never needs a separate counter. One page, `/tickets/{id}`, serves both roles.
 
 ## API
 
-All endpoints except login and register need `Authorization: Bearer <token>`.
+All endpoints except login, register and health need `Authorization: Bearer <token>`. Lists take `page` (from 0) and `size`.
 
 | Method | URL | Role | Purpose |
 |---|---|---|---|
-| POST | /api/auth/login | public | Log in, returns a token |
-| POST | /api/auth/register | public | Create an account (always the lowest role) |
+| GET | /api/health | public | Is the service up |
+| POST | /api/auth/login, /api/auth/register | public | Token; new accounts are always employees |
 | GET | /api/auth/me | any | Current user |
 | POST | /api/tickets | EMPLOYEE | Raise `{title, description, category, priority}` |
 | GET | /api/tickets/my?status=&search= | EMPLOYEE | Own tickets |
-| GET | /api/tickets/meta | any | Categories and priorities with their SLA hours |
-| GET | /api/tickets/{id} | owner / agents | A ticket with its conversation (no internal notes for employees) |
-| POST | /api/tickets/{id}/comments | owner / agents | Add `{body, internal?}` (internal: agents only) |
-| GET | /api/agent/tickets?status=&priority=&assignee=&search= | SUPPORT_AGENT | The queue |
-| PUT | /api/agent/tickets/{id}/assign | SUPPORT_AGENT | Assign `{assignee}` (empty = unassigned) |
-| PUT | /api/agent/tickets/{id}/status | SUPPORT_AGENT | Move `{status, note?}` |
-| GET | /api/agent/agents | SUPPORT_AGENT | Agents with their active load |
-| GET | /api/agent/dashboard | SUPPORT_AGENT | Counts, SLA problems and breakdowns |
+| GET | /api/tickets/similar?category= | EMPLOYEE | Own unfinished tickets in a category |
+| GET | /api/tickets/meta | any | Categories and priorities with their hours |
+| GET | /api/tickets/{id} | owner / agents | Ticket, conversation, history, files |
+| POST | /api/tickets/{id}/comments | owner / agents | `{body, internal?}` (internal: agents only) |
+| POST | /api/tickets/{id}/cancel, /confirm, /reopen | owner | `{reason}` for cancel (optional) and reopen |
+| POST | /api/tickets/{id}/attachments?name= | owner / agents | The file as the raw request body |
+| GET | /api/tickets/{id}/attachments/{fileId} | owner / agents | Download |
+| GET | /api/agent/tickets?status=&active=&priority=&assignee=&overdue=&search= | SUPPORT_AGENT | The queue |
+| GET | /api/agent/tickets/counts | SUPPORT_AGENT | Counts for the tabs |
+| PUT | /api/agent/tickets/{id}/assign | SUPPORT_AGENT | `{assignee}` (empty = unassigned) |
+| PUT | /api/agent/tickets/{id}/status | SUPPORT_AGENT | `{status, note?, confirmNotMine?}` |
+| PUT | /api/agent/tickets/{id}/triage | SUPPORT_AGENT | `{category?, priority?}` |
+| GET | /api/agent/agents, /api/agent/dashboard | SUPPORT_AGENT | Agent loads; figures |
 
 Errors share one shape, and validation errors list each bad field so the UI can mark the right input:
 
@@ -90,50 +97,45 @@ React (5114) / Postman  ->  Controller  ->  Service  ->  Repository  ->  MySQL
 
 ```
 backend/src/main/java/com/hackathon/helpdesk
-├── config        SecurityConfig (JWT filter chain, CORS), DataInitializer (demo data)
-├── security      JwtService, JwtAuthenticationFilter, JSON 401/403 handlers
-├── controller    AuthController, TicketController (everyone), AgentController
-├── service       TicketService (tickets, queue, assignment, status flow, comments, dashboard), AuthService, LoginAttemptService
-├── repo          UserRepository, TicketRepository (row lock), TicketCommentRepository
-├── entity        User, Ticket, TicketComment, Role, Category, Priority (knows its SLA hours), TicketStatus (knows its legal next steps)
+├── config        security, clock, business-hours deadlines, schema upgrade, history backfill, demo data
+├── security      JWT service and filter, JSON 401/403 handlers
+├── controller    auth, tickets, agent, health
+├── service       TicketService (tickets, queue, flow, comments, files, dashboard), AuthService, LoginAttemptService
+├── repo          Spring Data repositories (row locks, paged queries, counts)
+├── entity        User, Ticket, TicketComment, TicketEvent, Attachment and the enums
 ├── dto           requests and responses, ErrorResponse
 └── exception     GlobalExceptionHandler and the business exceptions
-frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav, demo accounts)
+frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav) · devAccounts.ts (development only)
 ```
 
-Controllers handle HTTP only, services hold the business rules, repositories only query.
-Data processing in the services uses Java Streams. Tables are created by Hibernate: `users`, `tickets` (requester and assignee FKs, status, priority, SLA due time, resolution) and `ticket_comments` (internal-note flag).
+Controllers handle HTTP only, services hold the business rules, repositories filter, page and count in the database. Hibernate creates the tables. On an existing MySQL database, old native `ENUM` columns are converted to text once at startup (**try this on a copy first**), and older tickets get a basic history.
 
 ## Tests
 
 ```bash
-cd backend
-./mvnw test        # 28 tests on in-memory H2 (no MySQL needed): creation, visibility, comments, status flow, assignment, queue order, SLA states, dashboard, roles, parallel updates
+cd backend && ./mvnw test      # 48 tests on in-memory H2: flow, permissions, deadlines, files, parallel changes
+cd frontend && npm test        # unit tests
+cd frontend && npm run e2e     # browser tests; starts its own H2 backend (ports 8114 and 5114 must be free), uses installed Edge
 ```
 
-API walkthrough with the Postman CLI (backend must be running; the run is repeatable):
+The browser tests cover both roles, four screen widths, keyboard use and axe (light and dark). Most backend tests count deadlines around the clock; `SlaTest` covers working hours.
+
+API walkthrough with the Postman CLI (backend must be running; the run is repeatable): 75 requests, 124 assertions.
 
 ```bash
 postman collection run docs/postman/HelpDesk.postman_collection.json
 ```
 
-It runs 55 requests (88 assertions). It registers a fresh employee and creates uniquely titled tickets each run, so it can be run many times. You can also import the file into the Postman app.
-
 ## Configuration
 
 Environment variables override the defaults in `application.properties`:
 `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET` (32+ characters) are required: the app names any that is missing and stops. The `dev`
-profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data).
-
-## Images
-
-The login-page photos in `frontend/public/hero` come from [Pexels](https://www.pexels.com) (free licence)
-and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `PEXELS_API_KEY`).
+profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data), `APP_TIMEZONE` (default `Asia/Kolkata`). Working hours and the reopen window are `app.sla.*` and `app.reopen-days` in `application.properties`.
 
 ## Known limitations
 
-- SLA hours run on the clock, not on working hours.
-- No attachments or email notifications.
-- Filtering, search and the queue order are done in memory (Java Streams), which is fine for one company's tickets but would need paging at scale.
+- No email or push notifications.
+- No public-holiday calendar: working hours know weekdays only.
+- Files are stored in the database and are not virus-scanned.
 - Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.
