@@ -1,6 +1,6 @@
 # Appointment Booking System
 
-Providers (doctors, a dentist, a physiotherapist, a counsellor, a nutritionist) publish slots; customers browse providers, pick an open time on a calendar and book; the provider confirms or cancels with a reason. Spring Boot REST API with JWT security, plus a React front end.
+Providers (doctors, a dentist, a physiotherapist, a counsellor, a nutritionist) publish slots; customers browse providers, pick an open time on a calendar and book; the provider confirms or cancels with a reason; an administrator manages the providers. Spring Boot REST API with JWT security, plus a React front end.
 
 ## Quick start
 
@@ -31,12 +31,14 @@ machine only. Without the `dev` profile the app needs `DB_USERNAME`, `DB_PASSWOR
 | `dr.mehta` (General physician; also `dr.rao`, `kavita.joshi`, `sanjay.kulkarni`, `ritu.bansal`) | `provider123` | SERVICE_PROVIDER |
 | `aarav.sharma` (an upcoming confirmed appointment, a pending one, a past one and a cancelled one) | `customer123` | CUSTOMER |
 | `diya.patel`, `rohan.mehta`, … (30 customers) | `customer123` | CUSTOMER |
+| `admin` | `admin123` | ADMIN |
 
 ## Features
 
-- **Provider:** creates slots one at a time or a whole stretch at once (for example 09:00 to 12:00 in 30-minute pieces), sees a week calendar coloured by open, pending and confirmed, works through requests (waiting ones first, **select several and confirm**, a count in the menu), confirms or cancels appointments (a reason is mandatory), withdraws open slots, edits the public profile and sees a dashboard (today, to confirm, open slots, how full the week is).
-- **Customer:** searches providers by name, speciality or place, sees only the bookable times day by day, books with an optional note, follows upcoming and previous appointments and cancels up to two hours before (the deadline is shown in words).
-- Calendar UI, appointment search and cancellation reason (the case's bonus features).
+- **Customer:** search providers, see only bookable times, book with an optional note, move or cancel, accept a new time the provider proposes, follow upcoming and previous appointments, and read in-app notices.
+- **Provider:** weekly hours that make the times for the coming weeks, single or bulk times, days away; a week calendar; a work queue with bulk confirm; move or cancel; record who came; own cancellation notice and public profile; dashboard and notices.
+- **Administrator:** add and disable providers and manage their times, without seeing who booked or why.
+- Light and dark mode, phone to desktop, keyboard friendly, checked with axe against WCAG 2.2 AA.
 
 ## Business rules
 
@@ -48,9 +50,17 @@ machine only. Without the `dev` profile the app needs `DB_USERNAME`, `DB_PASSWOR
 | A customer cannot hold two live appointments at the same time, with any provider | `409` |
 | Only the provider of a slot confirms or cancels its appointment, and must give a reason to cancel | `403` / `400` |
 | Only a pending appointment can be confirmed, only a live one cancelled; a past appointment can be neither | `409` / `400` |
-| A customer can cancel only their own appointment and only up to 2 hours before it starts | `403` / `400` |
+| A customer cancels only their own, any time before the start; inside the provider's notice period (default 2 hours) it is marked late | `403` |
+| A time is booked at least 1 hour ahead | `400` |
+| A customer holds at most 5 upcoming appointments, 2 with one provider | `409` |
+| A request nobody answers expires after 24 hours, or 2 hours before the start if sooner, and the time is offered again | status `EXPIRED` |
+| Either side can move an appointment until the notice period starts. A customer's move waits for the provider; a provider's waits for the customer. If it is not agreed in time it expires, and the old time is not held | `400` / `409` |
+| After the start the provider records completed or no-show | `400` before then |
+| Blocking a day withdraws its open times and cancels its appointments, telling the customers | |
+| Disabling a provider stops their sign-in, hides them and cancels their upcoming appointments | |
+| The booking note is erased 90 days after the appointment | |
 | A slot holding a live appointment cannot be withdrawn | `409` |
-| Self-registration creates customers only; providers are created by the practice | role is ignored |
+| Self-registration creates customers only; providers are created by the administrator | role is ignored |
 
 **Concurrency:** booking, confirming and cancelling take a row lock on the slot (under `READ_COMMITTED`, and before the appointment is loaded), booking also locks the customer, and slot creation locks the provider, so five customers racing for one slot make one appointment, one customer clicking two overlapping slots gets only one, and two requests creating the same window make one set of slots. The tests check all of this with parallel threads.
 
@@ -59,7 +69,7 @@ Slot times are wall-clock times at the practice (a clinic's 10:00 is 10:00 for e
 
 ## API
 
-All endpoints except login and register need `Authorization: Bearer <token>`.
+All endpoints except login, register and health need `Authorization: Bearer <token>`.
 
 | Method | URL | Role | Purpose |
 |---|---|---|---|
@@ -71,7 +81,8 @@ All endpoints except login and register need `Authorization: Bearer <token>`.
 | GET | /api/health | public | `{"status":"UP"}` |
 | POST | /api/appointments | CUSTOMER | Book `{slotId, reason?}`: `201` when created, `200` with the existing appointment when you already hold that slot |
 | GET | /api/appointments/my?scope=&page=&size= | CUSTOMER | Own appointments. `scope` is `upcoming`, `previous` or `all`; `page` (from 0) and `size` (1 to 100) are optional and need `upcoming` or `previous`; without them every match is returned |
-| POST | /api/appointments/{id}/cancel | CUSTOMER | Cancel up to 2 hours before, `{reason?}` in the body |
+| POST | /api/appointments/{id}/cancel | CUSTOMER | Cancel before the start, `{reason?}` in the body |
+| POST | /api/appointments/{id}/reschedule, /accept | CUSTOMER | Move `{slotId}`; accept a proposed time |
 | DELETE | /api/appointments/{id}?reason= | CUSTOMER | The same, with the reason in the URL (kept for older clients) |
 | GET | /api/provider/slots?from=&days= | SERVICE_PROVIDER | Own calendar with customers |
 | POST | /api/provider/slots | SERVICE_PROVIDER | One slot `{date, startTime, minutes}` |
@@ -80,7 +91,14 @@ All endpoints except login and register need `Authorization: Bearer <token>`.
 | GET | /api/provider/appointments?status=&date=&search=&page=&size= | SERVICE_PROVIDER | Own appointments, pending first. Filtering and paging happen in SQL; without `page`/`size` every match is returned |
 | PUT | /api/provider/appointments/{id}/confirm | SERVICE_PROVIDER | Confirm |
 | PUT | /api/provider/appointments/{id}/cancel | SERVICE_PROVIDER | Cancel with a reason `{reason}` |
-| GET/PUT | /api/provider/profile | SERVICE_PROVIDER | Read or edit the public profile |
+| GET/PUT | /api/provider/profile | SERVICE_PROVIDER | Public profile and notice period |
+| PUT | /api/provider/appointments/{id}/reschedule, /outcome | SERVICE_PROVIDER | Propose `{slotId}`; record `{outcome}` |
+| GET/PUT, POST | /api/provider/hours, /hours/generate | SERVICE_PROVIDER | Weekly hours; make times `{weeks}` |
+| GET, POST, DELETE | /api/provider/blocked, /blocked/{id} | SERVICE_PROVIDER | Days away `{date, reason}` |
+| GET, POST | /api/notices, /api/notices/read | any signed-in user | Own notices |
+| GET, POST | /api/admin/providers | ADMIN | List; add |
+| PUT | /api/admin/providers/{id}/enabled | ADMIN | `{enabled}` |
+| GET, POST, DELETE | /api/admin/providers/{id}/slots (and /bulk) | ADMIN | Manage times |
 | GET | /api/provider/dashboard | SERVICE_PROVIDER | Today, to confirm, open slots, utilisation, 7 days, next appointments |
 
 Errors share one shape, and validation errors list each bad field so the UI can mark the right input:
@@ -116,7 +134,7 @@ Data processing in the services uses Java Streams. Tables are created by Hiberna
 
 ```bash
 cd backend
-./mvnw test        # 58 tests on in-memory H2 (no MySQL needed): slot rules, bulk creation, browsing, booking, overlaps, notice period, provider decisions, search, profile, dashboard, roles, retried bookings, paging, the bounded dashboard, the practice clock, login throttling, parallel bookings and slot creation
+./mvnw test        # 70 tests on in-memory H2 (no MySQL needed): slot rules, bulk creation, browsing, booking, overlaps, notice period, provider decisions, search, profile, dashboard, roles, retried bookings, paging, the bounded dashboard, the practice clock, login throttling, parallel bookings and slot creation, and the booking rules above
 ```
 
 Front end:
@@ -124,7 +142,7 @@ Front end:
 ```bash
 cd frontend
 npm test           # 8 unit tests: dates, status words, time ranges, the cancellation deadline
-npm run e2e        # 29 browser tests (below)
+npm run e2e        # 38 browser tests (below)
 npm run lint
 npm run build      # type-check and production build
 ```
@@ -142,7 +160,7 @@ API walkthrough with the Postman CLI (backend must be running; the run is repeat
 postman collection run docs/postman/Appointment.postman_collection.json
 ```
 
-It runs 69 requests (107 assertions). It registers a fresh customer and creates slots three to eight weeks ahead in the early morning, then restores the profile it edits, so it can be run many times. You can also import the file into the Postman app.
+It runs 93 requests (141 assertions). It registers a fresh customer and creates slots three to eight weeks ahead in the early morning, then restores the profile it edits, so it can be run many times. You can also import the file into the Postman app.
 
 ## Configuration
 
@@ -156,6 +174,9 @@ Set these environment variables (see `application.properties`; the `dev` profile
 | `CORS_ORIGINS` | optional | allowed browser origins, default `http://localhost:5120` |
 | `APP_TIMEZONE` | optional | the practice's time zone, default `Asia/Kolkata` |
 | `SEED_DEMO_DATA` | optional | `true` seeds the demo users and appointments (the dev profile does) |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | to get an administrator without demo data | created at startup if there is none; the password needs 12+ characters |
+
+The booking numbers are `app.booking.*` and note retention is `app.privacy.note-retention-days` (0 keeps notes) in `application.properties`.
 
 ## Front-end design
 
@@ -173,12 +194,10 @@ and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `
 
 ## Known limitations
 
-- No reminders by email or SMS, no recurring slots and no waiting list.
-- No limit on how many appointments one customer may hold, and a request the provider never answers keeps its time until it starts. Both
-  need a business decision (see `docs/review`).
-- No reschedule, no completed or no-show state, no admin screen for creating or disabling providers.
+- Notices are inside the app only: no email or SMS, and no waiting list.
+- One location and time zone; no appointment types or fees; no public-holiday calendar.
 - The provider calendar shows a time that has already passed today as "Open"; the server still refuses to book it.
-- Registration has no rate limit; the booking note is stored as plain text.
+- Registration has no rate limit; the booking note is stored as plain text until it is erased.
 - Tables are managed by Hibernate (`ddl-auto=update`); there are no migrations. Indexes have been exercised on H2 only.
 - A slot is open to everyone; a provider cannot restrict it to certain customers.
 - Login throttling is in memory, so it resets on restart.
