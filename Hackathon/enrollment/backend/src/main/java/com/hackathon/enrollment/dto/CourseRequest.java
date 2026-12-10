@@ -76,4 +76,24 @@ public class CourseRequest {
     public void setActive(Boolean active) {
         this.active = active;
     }
+
+    private java.time.LocalDate startDate;
+
+    private java.time.LocalDate enrollmentDeadline;
+
+    public java.time.LocalDate getStartDate() {
+        return startDate;
+    }
+
+    public void setStartDate(java.time.LocalDate startDate) {
+        this.startDate = startDate;
+    }
+
+    public java.time.LocalDate getEnrollmentDeadline() {
+        return enrollmentDeadline;
+    }
+
+    public void setEnrollmentDeadline(java.time.LocalDate enrollmentDeadline) {
+        this.enrollmentDeadline = enrollmentDeadline;
+    }
 }

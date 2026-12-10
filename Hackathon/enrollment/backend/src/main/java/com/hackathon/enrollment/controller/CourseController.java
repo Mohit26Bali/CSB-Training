@@ -22,8 +22,10 @@ public class CourseController {
 
     @GetMapping
     public List<CourseResponse> browseCourses(@RequestParam(required = false) String search,
-                                              @RequestParam(required = false) String category) {
-        return courseService.getActiveCourses(search, category);
+                                              @RequestParam(required = false) String category,
+                                              @RequestParam(required = false) Integer page,
+                                              @RequestParam(required = false) Integer size) {
+        return courseService.getActiveCourses(search, category, page, size);
     }
 
     @GetMapping("/categories")

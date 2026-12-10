@@ -1,5 +1,6 @@
 package com.hackathon.enrollment.entity;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 import jakarta.persistence.Column;
@@ -33,6 +34,12 @@ public class Course {
     @Column(nullable = false)
     private boolean active = true;
 
+    /** Optional. No requests once it has started. */
+    private LocalDate startDate;
+
+    /** Optional. The last day a request is accepted. */
+    private LocalDate enrollmentDeadline;
+
     @Column(nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 
@@ -46,12 +53,17 @@ public class Course {
         this.capacity = capacity;
     }
 
-    public Long getId() {
-        return id;
+    public boolean hasStarted(LocalDate today) {
+        return startDate != null && !startDate.isAfter(today);
     }
 
-    public void setId(Long id) {
-        this.id = id;
+    /** Taking new requests: active, not started and not past the deadline. A full course still takes them, for its waiting list. */
+    public boolean isOpen(LocalDate today) {
+        return active && !hasStarted(today) && (enrollmentDeadline == null || !enrollmentDeadline.isBefore(today));
+    }
+
+    public Long getId() {
+        return id;
     }
 
     public String getTitle() {
@@ -100,6 +112,22 @@ public class Course {
 
     public void setActive(boolean active) {
         this.active = active;
+    }
+
+    public LocalDate getStartDate() {
+        return startDate;
+    }
+
+    public void setStartDate(LocalDate startDate) {
+        this.startDate = startDate;
+    }
+
+    public LocalDate getEnrollmentDeadline() {
+        return enrollmentDeadline;
+    }
+
+    public void setEnrollmentDeadline(LocalDate enrollmentDeadline) {
+        this.enrollmentDeadline = enrollmentDeadline;
     }
 
     public LocalDateTime getCreatedAt() {

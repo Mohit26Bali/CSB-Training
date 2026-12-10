@@ -9,7 +9,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.hackathon.enrollment.dto.CourseResponse;
-import com.hackathon.enrollment.dto.CourseStatusCount;
 import com.hackathon.enrollment.dto.DashboardResponse;
 import com.hackathon.enrollment.entity.EnrollmentStatus;
 import com.hackathon.enrollment.entity.Role;
@@ -34,13 +33,13 @@ public class DashboardService {
     @Transactional(readOnly = true)
     public DashboardResponse getDashboard() {
         List<CourseResponse> courses = courseService.getAllCourses(null, null);
-        Map<EnrollmentStatus, Long> totals = enrollmentRepository.countGroupedByCourseAndStatus().stream()
-                .collect(Collectors.groupingBy(CourseStatusCount::status,
-                        Collectors.summingLong(CourseStatusCount::total)));
+        Map<EnrollmentStatus, Long> totals = enrollmentRepository.countsByStatus().stream()
+                .collect(Collectors.toMap(r -> (EnrollmentStatus) r[0], r -> (Long) r[1]));
         long active = courses.stream().filter(CourseResponse::isActive).count();
         return new DashboardResponse(courses.size(), active, userRepository.countByRole(Role.EMPLOYEE),
                 totals.getOrDefault(EnrollmentStatus.PENDING, 0L),
                 totals.getOrDefault(EnrollmentStatus.APPROVED, 0L),
-                totals.getOrDefault(EnrollmentStatus.REJECTED, 0L), courses);
+                totals.getOrDefault(EnrollmentStatus.REJECTED, 0L), courses,
+                totals.getOrDefault(EnrollmentStatus.WAITLISTED, 0L), totals.getOrDefault(EnrollmentStatus.COMPLETED, 0L));
     }
 }

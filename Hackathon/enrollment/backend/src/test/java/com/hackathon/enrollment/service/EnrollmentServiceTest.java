@@ -44,12 +44,14 @@ class EnrollmentServiceTest {
 
     @Autowired EnrollmentService enrollmentService;
     @Autowired CourseService courseService;
+    @Autowired com.hackathon.enrollment.repo.EnrollmentEventRepository events;
     @Autowired CourseRepository courseRepository;
     @Autowired EnrollmentRepository enrollmentRepository;
     @Autowired UserRepository userRepository;
 
     @BeforeEach
     void setUp() {
+        events.deleteAll();
         enrollmentRepository.deleteAll();
         courseRepository.deleteAll();
         userRepository.deleteAll();
@@ -105,7 +107,8 @@ class EnrollmentServiceTest {
         enrollmentService.approve(first.getId(), "admin");
 
         assertThrows(CourseFullException.class, () -> enrollmentService.approve(second.getId(), "admin"));
-        assertThrows(CourseFullException.class, () -> request("emp3", c));
+        // a full course now takes the request onto its waiting list instead of refusing it
+        assertEquals(EnrollmentStatus.WAITLISTED, request("emp3", c).getStatus());
     }
 
     @Test
@@ -116,7 +119,7 @@ class EnrollmentServiceTest {
 
         assertEquals("admin", approved.getDecidedBy());
         assertThrows(InvalidStatusException.class, () -> enrollmentService.approve(e.getId(), "admin"));
-        assertThrows(InvalidStatusException.class, () -> enrollmentService.reject(e.getId(), "admin"));
+        assertThrows(InvalidStatusException.class, () -> enrollmentService.reject(e.getId(), "admin", "No budget"));
     }
 
     @Test
@@ -155,11 +158,12 @@ class EnrollmentServiceTest {
         loginAs("emp1", "EMPLOYEE");
         assertThrows(ResourceNotFoundException.class, () -> enrollmentService.cancel("emp1", other.getId()));
         enrollmentService.cancel("emp1", mine.getId());
-        assertEquals(0, enrollmentService.getMyEnrollments("emp1").size());
+        // the cancelled request is kept
+        assertEquals(EnrollmentStatus.CANCELLED, enrollmentService.getMyEnrollments("emp1").get(0).getStatus());
 
         loginAs("admin", "ADMIN");
         EnrollmentResponse decided = request("emp3", c);
-        enrollmentService.reject(decided.getId(), "admin");
+        enrollmentService.reject(decided.getId(), "admin", "No budget");
         loginAs("emp3", "EMPLOYEE");
         assertThrows(InvalidStatusException.class, () -> enrollmentService.cancel("emp3", decided.getId()));
     }
@@ -169,7 +173,7 @@ class EnrollmentServiceTest {
         Course c = course("Java", 5, true);
         request("emp1", c);
         request("emp2", c);
-        enrollmentService.rejectAllPending(c.getId(), "admin");
+        enrollmentService.rejectAllPending(c.getId(), "admin", "Postponed");
         assertEquals(2, enrollmentService.getAllEnrollments(EnrollmentStatus.REJECTED).size());
     }
 

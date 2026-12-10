@@ -31,8 +31,15 @@ public class EnrollmentController {
     }
 
     @GetMapping("/my")
-    public List<EnrollmentResponse> myEnrollments(Authentication authentication) {
-        return enrollmentService.getMyEnrollments(authentication.getName());
+    public List<EnrollmentResponse> myEnrollments(@org.springframework.web.bind.annotation.RequestParam(required = false) Integer page,
+                                                  @org.springframework.web.bind.annotation.RequestParam(required = false) Integer size,
+                                                  Authentication authentication) {
+        return enrollmentService.getMyEnrollments(authentication.getName(), page, size);
+    }
+
+    @GetMapping("/{id}/history")
+    public List<com.hackathon.enrollment.dto.HistoryEntry> history(@PathVariable Long id, Authentication authentication) {
+        return enrollmentService.history(id, authentication.getName(), false);
     }
 
     @PostMapping

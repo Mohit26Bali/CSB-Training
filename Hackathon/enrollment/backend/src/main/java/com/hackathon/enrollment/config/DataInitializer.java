@@ -1,5 +1,7 @@
 package com.hackathon.enrollment.config;
 
+import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -135,8 +137,11 @@ public class DataInitializer implements CommandLineRunner {
     private final EnrollmentRepository enrollmentRepository;
     private final PasswordEncoder passwordEncoder;
 
+    private final Clock clock;
+
     public DataInitializer(UserRepository userRepository, CourseRepository courseRepository,
-                           EnrollmentRepository enrollmentRepository, PasswordEncoder passwordEncoder) {
+                           EnrollmentRepository enrollmentRepository, PasswordEncoder passwordEncoder, Clock clock) {
+        this.clock = clock;
         this.userRepository = userRepository;
         this.courseRepository = courseRepository;
         this.enrollmentRepository = enrollmentRepository;
@@ -149,6 +154,38 @@ public class DataInitializer implements CommandLineRunner {
         seedUsers();
         seedCourses();
         seedEnrollments();
+        seedDates();
+    }
+
+    /** Some courses have a start date and deadline, one has already run and one full course has a waiting list. */
+    private void seedDates() {
+        LocalDate today = LocalDate.now(clock);
+        List<Course> courses = courseRepository.findAll();
+        if (courses.stream().anyMatch(c -> c.getStartDate() != null)) {
+            return;
+        }
+        for (Course c : courses) {
+            switch (c.getTitle()) {
+                case "React Fundamentals", "Cloud Computing with AWS", "Cyber Awareness" -> {
+                    c.setStartDate(today.plusDays(30));
+                    c.setEnrollmentDeadline(today.plusDays(21));
+                }
+                case "Kubernetes in Practice" -> c.setStartDate(today.plusDays(45));
+                case "SQL Fundamentals" -> c.setStartDate(today.minusDays(14));
+                default -> { }
+            }
+        }
+        courseRepository.saveAll(courses);
+        courses.stream().filter(c -> c.getTitle().equals("Cyber Awareness")).findFirst().ifPresent(c -> {
+            if (enrollmentRepository.countByCourseAndStatus(c, EnrollmentStatus.APPROVED) < c.getCapacity()) {
+                return;
+            }
+            userRepository.findByUsername("aarav.sharma").filter(u -> !enrollmentRepository.existsByUserAndCourse(u, c)).ifPresent(u -> {
+                Enrollment e = new Enrollment(u, c);
+                e.ask(EnrollmentStatus.WAITLISTED, LocalDateTime.now(clock).minusHours(5));
+                enrollmentRepository.save(e);
+            });
+        });
     }
 
     private void seedUsers() {
@@ -216,9 +253,9 @@ public class DataInitializer implements CommandLineRunner {
                         approved++;
                     }
                     Enrollment e = new Enrollment(user, course);
-                    e.setRequestedAt(LocalDateTime.now().minusMinutes(minutesAgo[0] -= 97));
+                    e.setRequestedAt(LocalDateTime.now(clock).minusMinutes(minutesAgo[0] -= 97));
                     if (status != EnrollmentStatus.PENDING) {
-                        e.decide(status, "admin");
+                        e.decide(status, "admin", status == EnrollmentStatus.REJECTED ? "Not enough budget this quarter" : null, LocalDateTime.now(clock));
                     }
                     toSave.add(e);
                 }

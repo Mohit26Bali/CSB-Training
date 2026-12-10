@@ -33,6 +33,7 @@ class ApiSecurityTest {
     @Autowired WebApplicationContext context;
     @Autowired UserRepository userRepository;
     @Autowired CourseRepository courseRepository;
+    @Autowired com.hackathon.enrollment.repo.EnrollmentEventRepository events;
     @Autowired EnrollmentRepository enrollmentRepository;
     @Autowired PasswordEncoder passwordEncoder;
     @Autowired JwtService jwtService;
@@ -44,6 +45,7 @@ class ApiSecurityTest {
     @BeforeEach
     void setUp() {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        events.deleteAll();
         enrollmentRepository.deleteAll();
         courseRepository.deleteAll();
         userRepository.deleteAll();

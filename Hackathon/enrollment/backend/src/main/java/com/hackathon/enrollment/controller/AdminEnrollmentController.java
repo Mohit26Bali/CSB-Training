@@ -1,5 +1,15 @@
 package com.hackathon.enrollment.controller;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import com.hackathon.enrollment.dto.CompletionRequest;
+import com.hackathon.enrollment.dto.DirectEnrollmentRequest;
+import com.hackathon.enrollment.dto.HistoryEntry;
+import com.hackathon.enrollment.dto.ReasonRequest;
+import jakarta.validation.Valid;
+
 import java.util.List;
 
 import org.springframework.security.core.Authentication;
@@ -25,9 +35,18 @@ public class AdminEnrollmentController {
     }
 
     @GetMapping
-    public List<EnrollmentResponse> getEnrollments(
-            @RequestParam(required = false) EnrollmentStatus status) {
-        return enrollmentService.getAllEnrollments(status);
+    public List<EnrollmentResponse> getEnrollments(@RequestParam(required = false) EnrollmentStatus status,
+                                                   @RequestParam(required = false) Long courseId,
+                                                   @RequestParam(required = false) String search,
+                                                   @RequestParam(required = false) Integer page,
+                                                   @RequestParam(required = false) Integer size) {
+        return enrollmentService.getAllEnrollments(status, courseId, search, page, size);
+    }
+
+    @PostMapping
+    public ResponseEntity<EnrollmentResponse> enroll(@Valid @RequestBody DirectEnrollmentRequest request, Authentication authentication) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(enrollmentService.enroll(request.courseId(), request.username(), authentication.getName()));
     }
 
     @PutMapping("/{id}/approve")
@@ -36,7 +55,22 @@ public class AdminEnrollmentController {
     }
 
     @PutMapping("/{id}/reject")
-    public EnrollmentResponse reject(@PathVariable Long id, Authentication authentication) {
-        return enrollmentService.reject(id, authentication.getName());
+    public EnrollmentResponse reject(@PathVariable Long id, @Valid @RequestBody ReasonRequest request, Authentication authentication) {
+        return enrollmentService.reject(id, authentication.getName(), request.reason());
+    }
+
+    @PutMapping("/{id}/remove")
+    public EnrollmentResponse remove(@PathVariable Long id, @Valid @RequestBody ReasonRequest request, Authentication authentication) {
+        return enrollmentService.remove(id, authentication.getName(), request.reason());
+    }
+
+    @PutMapping("/{id}/completion")
+    public EnrollmentResponse completion(@PathVariable Long id, @Valid @RequestBody CompletionRequest request, Authentication authentication) {
+        return enrollmentService.complete(id, request.completed(), authentication.getName());
+    }
+
+    @GetMapping("/{id}/history")
+    public List<HistoryEntry> history(@PathVariable Long id, Authentication authentication) {
+        return enrollmentService.history(id, authentication.getName(), true);
     }
 }

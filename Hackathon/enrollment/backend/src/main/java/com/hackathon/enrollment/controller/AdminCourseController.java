@@ -38,8 +38,10 @@ public class AdminCourseController {
 
     @GetMapping
     public List<CourseResponse> getAllCourses(@RequestParam(required = false) String search,
-                                              @RequestParam(required = false) String category) {
-        return courseService.getAllCourses(search, category);
+                                              @RequestParam(required = false) String category,
+                                              @RequestParam(required = false) Integer page,
+                                              @RequestParam(required = false) Integer size) {
+        return courseService.getAllCourses(search, category, page, size);
     }
 
     @PostMapping
@@ -58,8 +60,14 @@ public class AdminCourseController {
         return courseService.deleteCourse(id);
     }
 
+    @GetMapping("/{id}/roster")
+    public List<com.hackathon.enrollment.dto.EnrollmentResponse> roster(@PathVariable Long id) {
+        return enrollmentService.roster(id);
+    }
+
     @PostMapping("/{id}/reject-pending")
-    public MessageResponse rejectPending(@PathVariable Long id, Authentication authentication) {
-        return enrollmentService.rejectAllPending(id, authentication.getName());
+    public MessageResponse rejectPending(@PathVariable Long id, @Valid @RequestBody com.hackathon.enrollment.dto.ReasonRequest request,
+                                         Authentication authentication) {
+        return enrollmentService.rejectAllPending(id, authentication.getName(), request.reason());
     }
 }

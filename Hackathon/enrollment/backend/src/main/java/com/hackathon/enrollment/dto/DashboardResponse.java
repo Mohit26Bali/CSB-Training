@@ -11,9 +11,14 @@ public class DashboardResponse {
     private final long approved;
     private final long rejected;
     private final List<CourseResponse> courses;
+    private final long waitlisted;
+    private final long completed;
 
     public DashboardResponse(long totalCourses, long activeCourses, long totalEmployees,
-                             long pending, long approved, long rejected, List<CourseResponse> courses) {
+                             long pending, long approved, long rejected, List<CourseResponse> courses,
+                             long waitlisted, long completed) {
+        this.waitlisted = waitlisted;
+        this.completed = completed;
         this.totalCourses = totalCourses;
         this.activeCourses = activeCourses;
         this.totalEmployees = totalEmployees;
@@ -50,5 +55,13 @@ public class DashboardResponse {
     /** Every course with its approved and pending counts, for the fill chart. */
     public List<CourseResponse> getCourses() {
         return courses;
+    }
+
+    public long getWaitlisted() {
+        return waitlisted;
+    }
+
+    public long getCompleted() {
+        return completed;
     }
 }

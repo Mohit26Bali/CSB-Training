@@ -6,9 +6,9 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
-    port: 5173,
+    port: 5120,
     proxy: {
-      '/api': 'http://localhost:8080',
+      '/api': 'http://localhost:8120',
     },
   },
 })
