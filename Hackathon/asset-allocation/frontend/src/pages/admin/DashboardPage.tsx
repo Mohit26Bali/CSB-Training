@@ -1,86 +1,107 @@
 import { useQuery } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import { adminApi } from '../../api/endpoints'
-import { ErrorState, formatDate, formatMoney, LoadingState, PageHeader, statusLabel } from '../../components/ui'
+import { ErrorState, LoadingState, PageHeader } from '../../components/ui'
+import { formatDay, formatMoney, plural, statusLabel } from '../../format'
 
-function Stat({ label, value, hint, to, alert }: { label: string; value: string | number; hint?: string; to?: string; alert?: boolean }) {
+function Tile({ label, value, hint, to, tone }: { label: string; value: ReactNode; hint?: string; to?: string; tone?: 'bad' }) {
   const body = (
-    <div className={`rounded-xl border bg-white p-4 shadow-sm transition hover:border-brand-300 ${alert ? 'border-amber-300' : 'border-slate-200'}`}>
-      <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
-      <p className="mt-1 text-2xl font-semibold text-slate-900">{value}</p>
-      {hint && <p className="text-xs text-slate-500">{hint}</p>}
-    </div>
+    <>
+      <p className="text-sm font-medium text-muted">{label}</p>
+      <p className={`break-words font-display text-3xl font-semibold ${tone === 'bad' ? 'text-bad' : 'text-ink'}`}>{value}</p>
+      {hint && <p className="mt-1 text-sm text-muted">{hint}</p>}
+    </>
   )
-  return to ? <Link to={to}>{body}</Link> : body
+  return to ? (
+    <Link to={to} className="card block p-5 transition-colors hover:bg-sunken">
+      {body}
+    </Link>
+  ) : (
+    <div className="card p-5">{body}</div>
+  )
 }
 
-function Bars({ title, rows, total }: { title: string; rows: { key: string; count: number }[]; total: number }) {
+/** A number, a decorative bar and a link to the matching part of the register: the number is always written. */
+function BarRow({ label, value, max, to }: { label: string; value: number; max: number; to: string }) {
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h2 className="mb-3 font-semibold text-slate-900">{title}</h2>
-      <ul className="space-y-3">
-        {rows.map((r) => (
-          <li key={r.key}>
-            <div className="flex justify-between text-sm">
-              <span className="text-slate-800">{statusLabel(r.key)}</span>
-              <span className="font-medium text-slate-900">{r.count}</span>
-            </div>
-            <div className="mt-1 h-2 rounded bg-slate-100">
-              <div className="h-2 rounded bg-brand-500" style={{ width: `${total === 0 ? 0 : (r.count / total) * 100}%` }} />
-            </div>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <li className="py-1.5">
+      <Link to={to} className="block min-h-11 py-1 hover:bg-sunken">
+        <span className="flex items-baseline justify-between gap-3">
+          <span>{label}</span>
+          <span className="font-semibold">{value}</span>
+        </span>
+      </Link>
+      <div aria-hidden="true" className="bar">
+        <span style={{ width: `${max > 0 ? Math.round((value / max) * 100) : 0}%` }} />
+      </div>
+    </li>
   )
 }
 
 export function DashboardPage() {
-  const dash = useQuery({ queryKey: ['admin', 'dashboard'], queryFn: adminApi.dashboard })
-  if (dash.isPending) return <LoadingState />
-  if (dash.isError) return <ErrorState message={errorMessage(dash.error)} onRetry={() => dash.refetch()} />
-  const d = dash.data
+  const dashboard = useQuery({ queryKey: ['dashboard'], queryFn: adminApi.dashboard, refetchInterval: 30_000 })
+  if (dashboard.isLoading) return <LoadingState label="Loading the overview…" />
+  if (dashboard.isError || !dashboard.data) return <ErrorState message={errorMessage(dashboard.error)} onRetry={() => void dashboard.refetch()} />
+  const d = dashboard.data
+  const maxStatus = Math.max(1, ...d.byStatus.map((c) => c.count))
+  const maxCategory = Math.max(1, ...d.byCategory.map((c) => c.count))
 
   return (
     <>
-      <PageHeader title="Equipment overview" subtitle="Where everything is and what needs attention." />
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4 xl:grid-cols-8">
-        <Stat label="Assets" value={d.totalAssets} to="/admin/assets" />
-        <Stat label="Available" value={d.available} to="/admin/assets" />
-        <Stat label="With staff" value={d.assigned} />
-        <Stat label="Return requests" value={d.returnRequests} to="/admin/returns" alert={d.returnRequests > 0} />
-        <Stat label="Overdue" value={d.overdue} alert={d.overdue > 0} />
-        <Stat label="In repair" value={d.inRepair} />
-        <Stat label="Poor condition" value={d.poorCondition} />
-        <Stat label="Asset value" value={formatMoney(d.assetValue)} hint="not retired" />
+      <PageHeader title="Overview" subtitle="What is out, what is waiting, and what needs attention." />
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Tile label="Waiting to be checked in" value={d.returnRequests} to="/admin/returns?view=asked" />
+        <Tile label="Overdue" value={d.overdue} hint="Past their due date" to="/admin/returns?view=overdue" tone={d.overdue > 0 ? 'bad' : undefined} />
+        <Tile label="Available" value={d.available} hint={`of ${d.totalAssets} in the register`} to="/admin/assets?status=AVAILABLE" />
+        <Tile label="Value in use" value={formatMoney(d.assetValue)} hint="Excludes retired and lost" />
+        <Tile label="Lost or stolen" value={d.lost} to="/admin/assets?status=LOST" tone={d.lost > 0 ? 'bad' : undefined} />
+        <Tile label="In repair" value={d.inRepair} to="/admin/assets?status=IN_REPAIR" />
+        <Tile label="Poor condition" value={d.poorCondition} hint="Still in stock or in use" />
+        <Tile label="Left, still holding" value={d.leaversHolding} to="/admin/people?view=leavers" tone={d.leaversHolding > 0 ? 'bad' : undefined} />
       </div>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-3">
-        <Bars title="By category" rows={d.byCategory} total={Math.max(1, ...d.byCategory.map((r) => r.count))} />
-        <Bars title="By status" rows={d.byStatus} total={Math.max(1, ...d.byStatus.map((r) => r.count))} />
-        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="mb-3 font-semibold text-slate-900">Waiting the longest</h2>
-          {d.oldestRequests.length === 0 ? (
-            <p className="text-sm text-slate-600">No return requests are waiting.</p>
-          ) : (
-            <ul className="space-y-3">
-              {d.oldestRequests.map((a) => (
-                <li key={a.id} className="text-sm">
-                  <p className="font-medium text-slate-900">
-                    {a.assetName} <span className="font-mono text-xs text-slate-500">{a.assetTag}</span>
-                  </p>
-                  <p className="text-slate-600">
-                    {a.employeeName} · asked {formatDate(a.returnRequestedAt)}
-                  </p>
-                </li>
-              ))}
-              <li>
-                <Link to="/admin/returns" className="text-sm font-medium text-brand-700 hover:underline">
-                  Open the return queue →
-                </Link>
+      <div className="mt-8 grid gap-8 lg:grid-cols-2">
+        <section aria-labelledby="by-status">
+          <h2 id="by-status" className="font-display text-xl font-semibold">
+            By status
+          </h2>
+          <ul className="mt-2 divide-y divide-line">
+            {d.byStatus.map((s) => (
+              <BarRow key={s.key} label={statusLabel(s.key)} value={s.count} max={maxStatus} to={`/admin/assets?status=${s.key}`} />
+            ))}
+          </ul>
+        </section>
+        <section aria-labelledby="by-category">
+          <h2 id="by-category" className="font-display text-xl font-semibold">
+            By category
+          </h2>
+          <ul className="mt-2 divide-y divide-line">
+            {d.byCategory.map((c) => (
+              <BarRow key={c.key} label={statusLabel(c.key)} value={c.count} max={maxCategory} to={`/admin/assets?category=${c.key}`} />
+            ))}
+          </ul>
+        </section>
+        <section aria-labelledby="oldest" className="lg:col-span-2">
+          <h2 id="oldest" className="font-display text-xl font-semibold">
+            Longest waiting to be checked in
+          </h2>
+          {d.oldestRequests.length === 0 && <p className="mt-2 text-muted">Nothing is waiting.</p>}
+          <ul className="mt-2 divide-y divide-line">
+            {d.oldestRequests.map((a) => (
+              <li key={a.id} className="flex flex-wrap items-baseline justify-between gap-2 py-3">
+                <span>
+                  <span className="font-semibold">{a.assetTag}</span> · {a.assetName}
+                </span>
+                <span className="text-sm text-muted">
+                  {a.employeeName}, asked {formatDay(a.returnRequestedAt)}
+                </span>
               </li>
-            </ul>
+            ))}
+          </ul>
+          {d.returnRequests > d.oldestRequests.length && (
+            <p className="mt-2 text-muted">And {plural(d.returnRequests - d.oldestRequests.length, 'more')}.</p>
           )}
         </section>
       </div>

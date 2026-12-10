@@ -34,49 +34,50 @@ Without the profile the app needs `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET`,
 
 ## Features
 
-- **Asset admin:** a register of assets (tag, serial number, category, brand, model, purchase date and price, condition), search by serial number, tag, name or holder with status and category filters, assign an available asset to an employee (optional due date), a return queue with check-in and the condition it came back in, the full assignment history of every asset, sending assets to repair and retiring them, and a dashboard (counts, overdue, poor condition, value, breakdowns, oldest requests).
-- **Employee:** the equipment they hold with due dates, a return request with a note, and a history of what they handed back.
-- Asset search by serial number and condition tracking (the case's bonus features).
+- **Asset admin:** a register with status tabs and counts, search (tag, serial, name, holder), category filter, sorting and paging; a drawer per asset showing who has had it and a change log (who changed what, from what to what); assign, check in, transfer, change the due date, cancel a mistaken hand-over, send to repair, retire, mark lost and found.
+- **People:** who holds what, marking someone as having left, a view of leavers still holding equipment, and "ask for it all back".
+- **Employee:** the equipment they hold with due dates, a return request with a note (and withdrawing it), and a history of what they no longer hold.
 
 ## Business rules
 
 | Rule | Result |
 |---|---|
 | Only AVAILABLE assets can be assigned; an asset cannot be held by two employees (the message says who has it) | `409` |
-| An accepted return makes the asset AVAILABLE again, with the condition recorded at check-in | status change |
-| The asset tag (like LT-1001) and the serial number are unique, whatever the letter case | `400` field errors |
-| Assets go only to active employees; one employee holds at most 5 assets; the due date must be after today | `400` |
-| Only the holder raises a return request, once; only an admin accepts it, and only after it was raised | `403` / `409` |
+| An asset in POOR condition is handed out only after confirming (`allowPoor`) | `409` until confirmed |
+| Assets go only to active employees; one employee holds at most 5; the due date is after today and at most 366 days ahead | `400` |
+| Only the holder asks to return, and may withdraw the request until it is checked in | `403` / `409` |
+| An admin can check an asset in with or without a request; the condition is required; it can go straight to repair | status change |
+| A hand-over can be cancelled within 24 hours while no return is requested; a held asset can be transferred in one step | `400` / `409` |
+| A lost or stolen asset ends its assignment as LOST and frees the holder's allowance; it can be marked found, or retired | `409` for other moves |
+| The asset tag (like LT-1001) and serial number are unique, whatever the letter case | `400` field errors |
 | AVAILABLE and IN_REPAIR can be swapped; either can be retired for good; held assets must come back first | `400` / `409` |
 | A retired asset is read-only; the purchase date cannot be in the future; the price cannot be negative | `400` |
 
-**Concurrency:** assigning, requesting a return, accepting it and every status change take a row lock on the asset (under `READ_COMMITTED`, and before the assignment is loaded), assigning also locks the employee, so five admins handing one laptop to five people make one assignment, seven assets assigned to one employee at once stop at five, and a double-clicked return request or a double-clicked check-in is recorded once. The tests check this with parallel threads.
+**Concurrency:** every change to an asset takes that asset's row lock first (and, when a person is involved, the employee's row second), under `READ_COMMITTED`. Parallel tests cover two admins assigning one asset, the five-asset limit, transfer against check-in, and lost against check-in.
 
-Photos are looked up by category (`/assets/<category>.jpg`); without one a line icon is shown on a stone tile.
-Accepting a return always makes the asset available, even in POOR condition; the admin can then send it to repair.
+**Enums are stored as text.** On MySQL, Hibernate creates a plain enum field as a native `ENUM` column and never alters it, so a new value (this release adds `LOST`, `CANCELLED` and `TRANSFERRED`) would be refused on an existing database. The entities map every enum as `varchar`, and `SchemaUpgrade` converts old native-enum columns once, on start. It does nothing on a new database. **Check it on a copy of your real database before relying on it**: it could only be tested here against H2.
 
 ## API
 
-All endpoints except login and register need `Authorization: Bearer <token>`.
+All endpoints except login, register and health need `Authorization: Bearer <token>`. Lists take optional `page` (from 0) and `size` (1 to 100); without them everything is returned.
 
 | Method | URL | Role | Purpose |
 |---|---|---|---|
-| POST | /api/auth/login | public | Log in, returns a token |
-| POST | /api/auth/register | public | Create an account (always the lowest role) |
-| GET | /api/auth/me | any | Current user |
-| GET | /api/assets/meta | any signed-in user | Category and condition values for forms |
-| GET | /api/my/assets | EMPLOYEE | Equipment held now |
-| GET | /api/my/history | EMPLOYEE | Equipment handed back |
-| POST | /api/my/assignments/{id}/return | EMPLOYEE | Raise a return request `{note?}` |
-| GET | /api/admin/assets?status=&category=&search= | ASSET_ADMIN | The register |
-| POST | /api/admin/assets | ASSET_ADMIN | Register an asset |
-| PUT | /api/admin/assets/{id} | ASSET_ADMIN | Edit an asset |
-| PUT | /api/admin/assets/{id}/status | ASSET_ADMIN | Repair, repaired or retire `{status}` |
-| POST | /api/admin/assets/{id}/assign | ASSET_ADMIN | Assign `{employeeUsername, dueDate?, note?}` |
-| GET | /api/admin/assets/{id}/history | ASSET_ADMIN | Every assignment of the asset |
-| GET | /api/admin/assignments?status= | ASSET_ADMIN | Return requests (default) or assets out with staff |
-| PUT | /api/admin/assignments/{id}/accept | ASSET_ADMIN | Check in `{condition, note?}` |
-| GET | /api/admin/employees?search= | ASSET_ADMIN | Employees with the number of assets held |
+| GET | /api/health | public | Is the app up |
+| POST | /api/auth/login, /api/auth/register | public | Log in; create an employee account |
+| GET | /api/auth/me, /api/assets/meta | any | Current user; categories and conditions |
+| GET | /api/my/assets, /api/my/history | EMPLOYEE | Held now; no longer held |
+| POST | /api/my/assignments/{id}/return, /withdraw | EMPLOYEE | Ask to return; take the request back |
+| GET | /api/admin/assets?status=&category=&search=&sort= | ASSET_ADMIN | The register |
+| GET | /api/admin/assets/counts, /{id} | ASSET_ADMIN | Counts per status; one asset |
+| POST, PUT | /api/admin/assets, /{id}, /{id}/status | ASSET_ADMIN | Register, edit, repair and retire |
+| POST | /api/admin/assets/{id}/assign, /lost, /found | ASSET_ADMIN | Hand out; lost; found |
+| GET | /api/admin/assets/{id}/history, /events | ASSET_ADMIN | Every assignment; the change log |
+| GET | /api/admin/assignments?status=&overdue=&search= | ASSET_ADMIN | Return requests first, then longest waiting |
+| PUT | /api/admin/assignments/{id}/accept `{condition, note?, sendToRepair?}` | ASSET_ADMIN | Check in |
+| POST, PUT | /api/admin/assignments/{id}/transfer, /cancel, /due | ASSET_ADMIN | Transfer, cancel, change due date |
+| GET | /api/admin/employees?view=active\|leavers\|former&search= | ASSET_ADMIN | People and what they hold |
+| PUT, POST | /api/admin/employees/{id}/active?value=, /collect | ASSET_ADMIN | Left or back; ask for everything back |
 | GET | /api/admin/dashboard | ASSET_ADMIN | Counts, value, breakdowns, oldest requests |
 
 Errors share one shape, and validation errors list each bad field so the UI can mark the right input:
@@ -98,21 +99,28 @@ backend/src/main/java/com/hackathon/asset
 ├── controller    AuthController, EmployeeController, AdminController
 ├── service       AssetService (register, assigning, returns, history, dashboard), AuthService, LoginAttemptService
 ├── repo          UserRepository (row lock), AssetRepository (row lock), AssignmentRepository
-├── entity        User, Asset, Assignment, Role, AssetCategory, AssetCondition, AssetStatus, AssignmentStatus
+├── entity        User, Asset, Assignment, AssetEvent, Role, AssetCategory, AssetCondition, AssetStatus, AssignmentStatus
 ├── dto           requests and responses, ErrorResponse
 └── exception     GlobalExceptionHandler and the business exceptions
 frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav, demo accounts)
 ```
 
 Controllers handle HTTP only, services hold the business rules, repositories only query.
-Data processing in the services uses Java Streams. Tables are created by Hibernate: `users`, `assets` (unique tag and serial, condition, status) and `assignments` (asset and employee FKs, due date, condition out and in, return request, who handed over and who received).
+Lists are filtered, searched, sorted and counted in SQL. Tables are created by Hibernate: `users`, `assets` (unique tag and serial, condition, status) and `assignments` (asset and employee FKs, due date, condition out and in, return request, who handed over and who received).
 
 ## Tests
 
 ```bash
 cd backend
-./mvnw test        # 32 tests on in-memory H2 (no MySQL needed): register rules, search, assigning, the five-asset limit, return flow, history, repair and retirement, dashboard, roles, parallel assignments and returns
+./mvnw test        # 52 tests on in-memory H2 (no MySQL needed)
+
+cd frontend
+npm test           # 9 unit tests
+npm run build      # type-check and production build
+npm run e2e        # 34 browser tests in Edge/Chrome: both roles' workflows, 4 screen sizes, axe WCAG 2.2 AA in light and dark, 44 px targets, keyboard
 ```
+
+`npm run e2e` starts its own backend on port 8115 (in-memory H2 with the demo data, no MySQL and no real credentials) and Vite on 5115, so both ports must be free. `SHOTS=1 npx playwright test screenshots` refreshes `docs/review/evidence/after-*.png`.
 
 API walkthrough with the Postman CLI (backend must be running; the run is repeatable):
 
@@ -120,22 +128,21 @@ API walkthrough with the Postman CLI (backend must be running; the run is repeat
 postman collection run docs/postman/Asset.postman_collection.json
 ```
 
-It runs 62 requests (99 assertions). It registers a fresh employee and assets with a unique tag and serial each run, so it can be run many times. You can also import the file into the Postman app.
+It runs 85 requests (136 assertions): the original 62 (one changed, because an admin may now check in without a request) and folder 9 for the new behaviour.
 
 ## Configuration
 
 Environment variables override the defaults in `application.properties`:
 `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET` (32+ characters) are required: the app names any that is missing and stops. The `dev`
-profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data).
+profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data), `APP_TIMEZONE` (default `Asia/Kolkata`: every date and "overdue" follows it). `app.loan.max-days` and `app.cancel-window-hours` are in `application.properties`. Every response carries an `X-Request-Id`, which is also on every log line.
 
-## Images
+## Look and feel
 
-The login-page photos in `frontend/public/hero` come from [Pexels](https://www.pexels.com) (free licence)
-and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `PEXELS_API_KEY`).
+No stock photos: categories have drawn icons, and the type and colour (petrol, Space Grotesk and IBM Plex Sans, both self-hosted) carry the design in light and dark mode. Controls are at least 44 px, dialogs trap focus and return it, and the register is a table on wide screens and cards on a phone. Demo passwords are only compiled into development builds. (`images*.json` and `../tools/fetch_images.py` are left from the earlier photo version; nothing uses them.)
 
 ## Known limitations
 
 - No bulk import, barcode scanning or depreciation.
-- The register is filtered in memory (Java Streams), which suits a company of this size but would need paging for tens of thousands of assets.
+- The dashboard and a single asset are quick; the register search uses `LIKE` over several columns and would want a search index for very large estates.
 - Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.

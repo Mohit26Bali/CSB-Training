@@ -16,7 +16,8 @@ export interface RegisterInput {
 
 export type Category = 'LAPTOP' | 'MONITOR' | 'PHONE' | 'TABLET' | 'ACCESSORY' | 'OTHER'
 export type Condition = 'NEW' | 'GOOD' | 'FAIR' | 'POOR'
-export type AssetStatus = 'AVAILABLE' | 'ASSIGNED' | 'RETURN_REQUESTED' | 'IN_REPAIR' | 'RETIRED'
+export type AssetStatus = 'AVAILABLE' | 'ASSIGNED' | 'RETURN_REQUESTED' | 'IN_REPAIR' | 'RETIRED' | 'LOST'
+export type AssignmentStatus = 'ASSIGNED' | 'RETURN_REQUESTED' | 'RETURNED' | 'TRANSFERRED' | 'CANCELLED' | 'LOST'
 
 export interface Asset {
   id: number
@@ -45,7 +46,7 @@ export interface AssetInput {
   brand: string
   model: string
   purchaseDate: string
-  purchasePrice: string | number
+  purchasePrice: string
   condition: string
   notes: string
 }
@@ -64,7 +65,7 @@ export interface Assignment {
   dueDate: string | null
   conditionOut: Condition
   note: string | null
-  status: 'ASSIGNED' | 'RETURN_REQUESTED' | 'RETURNED'
+  status: AssignmentStatus
   returnRequestedAt: string | null
   returnNote: string | null
   returnedAt: string | null
@@ -73,6 +74,18 @@ export interface Assignment {
   receiveNote: string | null
   overdue: boolean
   canRequestReturn: boolean
+  canWithdrawReturn: boolean
+  canCancel: boolean
+  directCheckIn: boolean
+  employeeActive: boolean
+}
+
+export interface AssetEvent {
+  id: number
+  type: string
+  actor: string
+  at: string
+  detail: string | null
 }
 
 export interface Employee {
@@ -80,6 +93,12 @@ export interface Employee {
   username: string
   fullname: string
   activeAssets: number
+  enabled: boolean
+}
+
+export interface AssetCounts {
+  total: number
+  byStatus: Partial<Record<AssetStatus, number>>
 }
 
 export interface Dashboard {
@@ -95,4 +114,28 @@ export interface Dashboard {
   byCategory: { key: string; count: number }[]
   byStatus: { key: string; count: number }[]
   oldestRequests: Assignment[]
+  lost: number
+  leaversHolding: number
+}
+
+export interface Meta {
+  categories: Category[]
+  conditions: Condition[]
+}
+
+export interface AssetFilter {
+  status?: string
+  category?: string
+  search?: string
+  sort?: string
+  page?: number
+  size?: number
+}
+
+export interface AssignmentFilter {
+  status?: string
+  overdue?: boolean
+  search?: string
+  page?: number
+  size?: number
 }

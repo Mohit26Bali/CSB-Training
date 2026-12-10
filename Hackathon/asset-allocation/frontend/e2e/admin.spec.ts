@@ -1,0 +1,166 @@
+import { expect, test, type Page } from '@playwright/test'
+import { adminToken, api, assignTo, newAsset, newEmployee, signInAdmin } from './helpers'
+
+async function find(page: Page, tag: string) {
+  await page.goto('/admin/assets')
+  await page.getByLabel('Search', { exact: true }).fill(tag)
+  await expect(page.getByRole('button', { name: new RegExp(`^Open ${tag},`) })).toBeVisible()
+}
+
+const drawer = (page: Page) => page.getByRole('dialog')
+const open = async (page: Page, tag: string) => {
+  await page.getByRole('button', { name: new RegExp(`^Open ${tag},`) }).click()
+  await expect(drawer(page).getByRole('group', { name: 'Actions' })).toBeVisible()
+}
+
+async function pick(page: Page, fullname: string) {
+  const d = page.getByRole('dialog')
+  await d.getByLabel('Find by name').fill(fullname)
+  await d.getByRole('radio', { name: new RegExp(fullname) }).check()
+}
+
+test('register an asset, see field errors first, then assign it to a person', async ({ page }) => {
+  const person = await newEmployee('Receiver')
+  await signInAdmin(page)
+  await page.goto('/admin/assets')
+  await page.getByRole('button', { name: 'New asset' }).click()
+  const d = page.getByRole('dialog')
+  await d.getByRole('button', { name: 'Add asset' }).click()
+  await expect(d.getByLabel('Asset tag')).toHaveAttribute('aria-invalid', 'true')
+  const n = Date.now().toString().slice(-6)
+  await d.getByLabel('Asset tag').fill(`UI-${n}`)
+  await d.getByLabel('Serial number').fill(`UISN${n}`)
+  await d.getByLabel('Name', { exact: true }).fill('Interface laptop')
+  await d.getByLabel('Category').selectOption('LAPTOP')
+  await d.getByRole('button', { name: 'Add asset' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  await find(page, `UI-${n}`)
+  await page.getByRole('button', { name: `Assign UI-${n}` }).click()
+  await pick(page, person.fullname)
+  await page.getByRole('dialog').getByRole('button', { name: 'Assign', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: `Check in UI-${n}` })).toBeVisible()
+})
+
+test('a poor-condition asset needs a confirmation', async ({ page }) => {
+  const person = await newEmployee()
+  const asset = await newAsset({ condition: 'POOR' })
+  await signInAdmin(page)
+  await find(page, asset.assetTag)
+  await page.getByRole('button', { name: `Assign ${asset.assetTag}` }).click()
+  await pick(page, person.fullname)
+  const go = page.getByRole('dialog').getByRole('button', { name: 'Assign', exact: true })
+  await expect(go).toBeDisabled()
+  await page.getByRole('dialog').getByLabel('Assign it anyway').check()
+  await go.click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('transfer, set a due date and cancel, all kept in the history and the change log', async ({ page }) => {
+  const first = await newEmployee('First')
+  const second = await newEmployee('Second')
+  const asset = await newAsset()
+  await assignTo(asset.id, first.username)
+  await signInAdmin(page)
+  await find(page, asset.assetTag)
+  await open(page, asset.assetTag)
+
+  await drawer(page).getByRole('button', { name: 'Transfer' }).click()
+  await pick(page, second.fullname)
+  await page.getByRole('dialog').getByRole('button', { name: 'Transfer', exact: true }).click()
+  await expect(drawer(page)).toContainText(second.fullname)
+
+  await drawer(page).getByRole('button', { name: 'Due date' }).click()
+  const next = new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10)
+  await page.getByRole('dialog').getByLabel('Due date').fill(next)
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
+  await expect(drawer(page)).toContainText('Due back')
+
+  await drawer(page).getByRole('button', { name: 'Cancel hand-over' }).click()
+  await page.getByRole('dialog').getByLabel('Why (optional)').fill('Wrong person')
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel the hand-over' }).click()
+  await expect(drawer(page).getByRole('region', { name: 'Who had it' })).toContainText('Hand-over cancelled')
+  await expect(drawer(page).getByRole('region', { name: 'Who had it' })).toContainText('Handed to someone else')
+
+  await drawer(page).getByRole('button', { name: 'Change log' }).click()
+  const log = drawer(page).getByRole('region', { name: 'Change log' })
+  await expect(log).toContainText('Transferred')
+  await expect(log).toContainText('Due date changed')
+  await expect(log).toContainText('Wrong person')
+})
+
+test('check in without a request and send it to repair', async ({ page }) => {
+  const person = await newEmployee()
+  const asset = await newAsset()
+  await assignTo(asset.id, person.username)
+  await signInAdmin(page)
+  await find(page, asset.assetTag)
+  await page.getByRole('button', { name: `Check in ${asset.assetTag}` }).click()
+  const d = page.getByRole('dialog')
+  await expect(d).toContainText('They have not asked to return it')
+  await d.getByRole('button', { name: 'Check in', exact: true }).click()
+  await expect(d.getByText(/condition it came back in/i).first()).toBeVisible()
+  await d.getByLabel('Condition it came back in').selectOption('POOR')
+  await d.getByLabel('Send it straight to repair').check()
+  await d.getByRole('button', { name: 'Check in', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: `Repaired ${asset.assetTag}` })).toBeVisible()
+})
+
+test('lost and found', async ({ page }) => {
+  const person = await newEmployee()
+  const asset = await newAsset()
+  await assignTo(asset.id, person.username)
+  await signInAdmin(page)
+  await find(page, asset.assetTag)
+  await open(page, asset.assetTag)
+  await drawer(page).getByRole('button', { name: 'Mark as lost' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Mark as lost' }).click()
+  await expect(drawer(page).getByRole('region', { name: 'Who had it' })).toContainText('Reported lost')
+  await drawer(page).getByRole('button', { name: 'Found' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Mark as found' }).click()
+  await expect(drawer(page).getByRole('group', { name: 'Actions' }).getByRole('button', { name: 'Assign' })).toBeVisible()
+})
+
+test('the returns queue checks a request in', async ({ page }) => {
+  const person = await newEmployee()
+  const asset = await newAsset()
+  const given = await assignTo(asset.id, person.username)
+  await api('POST', `/my/assignments/${given.id}/return`, person.token, { note: 'Leaving the team' })
+  await signInAdmin(page)
+  await page.goto('/admin/returns')
+  await page.getByLabel('Search').fill(asset.assetTag)
+  const card = page.getByRole('article', { name: `${asset.assetTag}, ${person.fullname}` })
+  await expect(card).toContainText('Leaving the team')
+  await card.getByRole('button', { name: `Check in ${asset.assetTag}` }).click()
+  await page.getByRole('dialog').getByLabel('Condition it came back in').selectOption('GOOD')
+  await page.getByRole('dialog').getByRole('button', { name: 'Check in', exact: true }).click()
+  await expect(page.getByText('Nothing matches')).toBeVisible()
+})
+
+test('someone leaves while holding equipment: it is listed and asked back', async ({ page }) => {
+  const person = await newEmployee('Leaver')
+  const asset = await newAsset()
+  await assignTo(asset.id, person.username)
+  await signInAdmin(page)
+  await page.goto('/admin/people')
+  await page.getByLabel('Search').fill(person.fullname)
+  await page.getByRole('button', { name: `Mark as left: ${person.fullname}` }).click()
+  await expect(page.getByRole('dialog')).toContainText('still hold 1 asset')
+  await page.getByRole('dialog').getByRole('button', { name: 'Mark as left' }).click()
+  await page.getByRole('button', { name: 'Left, still holding' }).click()
+  const card = page.getByRole('article', { name: person.fullname })
+  await expect(card).toContainText('has left')
+  await card.getByRole('button', { name: `Ask for it all back: ${person.fullname}` }).click()
+  await expect.poll(async () => (await api<{ status: string }>('GET', `/admin/assets/${asset.id}`, await adminToken())).status).toBe('RETURN_REQUESTED')
+})
+
+test('the overview links through to the matching list, and the register is paged and counted', async ({ page }) => {
+  await signInAdmin(page)
+  await page.getByRole('link', { name: /Lost or stolen/ }).click()
+  await expect(page).toHaveURL(/status=LOST/)
+  await expect(page.getByRole('button', { name: /^Lost\s*\(\d+\)/ })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: /^Everything/ }).click()
+  await expect(page.getByRole('button', { name: 'Next page' })).toBeEnabled()
+})

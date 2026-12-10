@@ -4,6 +4,7 @@ import { homePathFor, RequireRole } from './auth/RequireRole'
 import { Layout } from './components/Layout'
 import { AssetsPage } from './pages/admin/AssetsPage'
 import { DashboardPage } from './pages/admin/DashboardPage'
+import { PeoplePage } from './pages/admin/PeoplePage'
 import { ReturnsPage } from './pages/admin/ReturnsPage'
 import { HistoryPage } from './pages/employee/HistoryPage'
 import { MyAssetsPage } from './pages/employee/MyAssetsPage'
@@ -17,13 +18,13 @@ function Home() {
 
 function NotFound() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-2 px-4 text-center">
-      <p className="text-5xl font-semibold text-slate-300">404</p>
-      <p className="text-slate-600">That page doesn’t exist.</p>
-      <Link to="/" className="font-medium text-brand-700 hover:underline">
+    <main id="top" className="flex min-h-dvh flex-col items-center justify-center gap-2 px-4 text-center">
+      <p className="font-display text-5xl font-semibold text-muted">404</p>
+      <p className="text-muted">That page does not exist.</p>
+      <Link to="/" className="link">
         Go home
       </Link>
-    </div>
+    </main>
   )
 }
 
@@ -46,6 +47,7 @@ export default function App() {
           <Route path="/admin" element={<DashboardPage />} />
           <Route path="/admin/assets" element={<AssetsPage />} />
           <Route path="/admin/returns" element={<ReturnsPage />} />
+          <Route path="/admin/people" element={<PeoplePage />} />
         </Route>
       </Route>
 
