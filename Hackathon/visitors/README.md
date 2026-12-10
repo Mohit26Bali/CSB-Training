@@ -34,46 +34,50 @@ Without the profile the app needs `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET`,
 
 ## Features
 
-- **Employee:** invite a visitor (name, phone, company, purpose, date and an optional time) and get a pass with a code and a QR-style pattern to share; see own invitations (upcoming, today, history) with when the visitor arrived and left; edit or cancel an invitation that has not been used.
-- **Security:** a gate screen with today's expected visitors (those inside first), live counts, search by name, phone, company, host or pass code across all days, a pass-code lookup, one-click check in and check out with the time inside; a daily report with expected vs arrived for the last 7 days, no-shows, upcoming invitations, average visit length and busiest hosts.
-- Visitor search, QR-code-style pass number and daily visitor statistics (the case's bonus features).
+- **Employee:** invite a visitor and get a pass code with a QR-style pattern; tabs, search and pages over your invitations; a visit page with its history; edit or cancel an unused invitation; see which of your visitors are in the building.
+- **Security:** a gate screen with today's counts, pass-code lookup, a paged list searchable across days; check in (optionally noting an ID), check out, refuse entry, undo a wrong check-in, register walk-ins; visitors left from earlier days are flagged; a daily report.
+- Light and dark mode, phone to desktop, keyboard friendly, checked with axe against WCAG 2.2 AA.
 
 ## Business rules
 
 | Rule | Result |
 |---|---|
-| Visitor name, phone and purpose are mandatory; the phone number must look like a phone number | `400` with a field error each |
-| The expected date cannot be in the past (today is allowed) | `400` field error |
-| Only security checks visitors in or out; only the host edits or cancels an invitation | `403` |
-| A visitor cannot be checked out before being checked in, and cannot be checked in or out twice | `409` |
-| A visitor can only be checked in on the expected date; a lapsed invitation needs a new one | `400` |
-| An invitation can be edited or cancelled only while it is still EXPECTED | `409` |
-| The same host cannot invite the same phone number twice for one day (+91 98450 11201 and 9845011201 count as the same number) | `409` |
-| Pass codes (VP-123456) are unique | constraint |
+| Visitor name, phone and purpose are mandatory; the phone number must look like one | `400` with a field error each |
+| A visit is booked for today up to 90 days ahead | `400` field error |
+| Only security checks visitors in or out; only the host edits or cancels | `403` |
+| No check-out before check-in, and neither happens twice | `409` |
+| Check-in and refusal happen only on the expected date; refusing needs a reason | `400` |
+| A check-in can be undone for 10 minutes; undoing a walk-in cancels it | `409` afterwards |
+| Closing a visit left open from an earlier day needs a note | `400` field error |
+| A walk-in is registered for a named employee and checked in at once | |
+| ID is optional: the kind and the last 4 characters only, never shown to the host | `400` field error |
+| The same host cannot invite the same number twice for one day (a 10-digit number is the same with +91) | `409` |
 
-**Concurrency:** inviting locks the host row (so a double click makes one pass) and every check-in, check-out, edit or cancel locks the visit row (under `READ_COMMITTED`), so two guards cannot both check a visitor in, and an employee cancelling while the guard checks in ends in exactly one consistent state. The tests check all three with parallel threads.
+**Concurrency:** inviting and walk-ins lock the host row, and every other change locks the visit row, so a double click makes one pass and two guards cannot act on one visitor at once. The tests check this with parallel threads.
 
-The pattern on the pass is drawn from the pass code in the browser, so there is nothing to store; it is QR-style, not a scannable QR code.
-A 'did not come' visitor is not a status of its own: an invitation that is still EXPECTED after its day is shown as lapsed.
+"Today" follows `app.timezone`. A visitor who never came is not a status: an invitation still EXPECTED after its day is shown as "Did not come". The pattern on the pass is QR-style, not a scannable QR code.
 
 ## API
 
-All endpoints except login and register need `Authorization: Bearer <token>`.
+All endpoints except login, register and health need `Authorization: Bearer <token>`. Lists take `page` (from 0) and `size`.
 
 | Method | URL | Role | Purpose |
 |---|---|---|---|
-| POST | /api/auth/login | public | Log in, returns a token |
-| POST | /api/auth/register | public | Create an account (always the lowest role) |
+| GET | /api/health | public | Is the service up |
+| POST | /api/auth/login, /api/auth/register | public | Token; new accounts are always employees |
 | GET | /api/auth/me | any | Current user |
-| POST | /api/visitors | EMPLOYEE | Invite `{visitorName, phone, company?, purpose, expectedDate, expectedTime?}` |
-| GET | /api/visitors/my?status=&search= | EMPLOYEE | Own invitations |
-| PUT | /api/visitors/{id} | EMPLOYEE | Edit an unused invitation |
-| DELETE | /api/visitors/{id} | EMPLOYEE | Cancel an unused invitation |
+| POST | /api/visitors | EMPLOYEE | `{visitorName, phone, company?, purpose, expectedDate, expectedTime?}` |
+| GET | /api/visitors/my?when=&status=&search= | EMPLOYEE | Own invitations (`when`: upcoming, today, history, all) |
+| GET | /api/visitors/my/summary, /arrivals | EMPLOYEE | Tab counts; own visitors inside now |
+| GET, PUT, DELETE | /api/visitors/{id} | owner | History; edit; cancel |
 | GET | /api/security/visitors?date=&status=&search= | SECURITY_ADMIN | Gate list (today by default; a search without a date looks at all days) |
-| GET | /api/security/pass/{code} | SECURITY_ADMIN | Find a visitor by pass code |
-| PUT | /api/security/visitors/{id}/check-in | SECURITY_ADMIN | Check in (only on the expected date) |
-| PUT | /api/security/visitors/{id}/check-out | SECURITY_ADMIN | Check out (only after check-in) |
-| GET | /api/security/stats | SECURITY_ADMIN | Today's numbers, the week and the busiest hosts |
+| POST | /api/security/visitors | SECURITY_ADMIN | Walk-in `{visitorName, phone, company?, purpose, hostUsername, idType?, idLast4?}` |
+| GET | /api/security/visitors/{id} | SECURITY_ADMIN | Visit and history |
+| GET | /api/security/overstays, /hosts?search=, /pass/{code}, /stats | SECURITY_ADMIN | Not checked out; employees; pass lookup; figures |
+| PUT | /api/security/visitors/{id}/check-in | SECURITY_ADMIN | `{idType?, idLast4?}` |
+| PUT | /api/security/visitors/{id}/check-out | SECURITY_ADMIN | `{note?}` |
+| PUT | /api/security/visitors/{id}/refuse | SECURITY_ADMIN | `{reason}` |
+| PUT | /api/security/visitors/{id}/undo-check-in | SECURITY_ADMIN | Take back a check-in |
 
 Errors share one shape, and validation errors list each bad field so the UI can mark the right input:
 
@@ -89,49 +93,44 @@ React (5104) / Postman  ->  Controller  ->  Service  ->  Repository  ->  MySQL
 
 ```
 backend/src/main/java/com/hackathon/visitors
-├── config        SecurityConfig (JWT filter chain, CORS), DataInitializer (demo data)
-├── security      JwtService, JwtAuthenticationFilter, JSON 401/403 handlers
-├── controller    AuthController, VisitorController (employee), SecurityDeskController
+├── config        security, clock, schema upgrade, history backfill, demo data
+├── security      JWT service and filter, request ids, JSON 401/403 handlers
+├── controller    auth, visitors (employee), security desk, health
 ├── service       VisitService (invitations, gate work, statistics), AuthService, LoginAttemptService
-├── repo          UserRepository (row lock), VisitRepository (row lock)
-├── entity        User, Visit, Role, VisitStatus
+├── repo          Spring Data repositories (row locks, paged queries, counts)
+├── entity        User, Visit, VisitEvent and the enums
 ├── dto           requests and responses, ErrorResponse
 └── exception     GlobalExceptionHandler and the business exceptions
-frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav, demo accounts)
+frontend/src      api (typed client) · auth (session, route guard) · components · pages · config.ts (branding, nav) · devAccounts.ts (development only)
 ```
 
-Controllers handle HTTP only, services hold the business rules, repositories only query.
-Data processing in the services uses Java Streams. Tables are created by Hibernate: `users` and `visits` (host FK, unique pass code, expected date, status, check-in and check-out times and guards).
+Controllers handle HTTP only, services hold the business rules, repositories filter, page and count in the database. Hibernate creates the tables. On an existing MySQL database, old native `ENUM` columns are converted to text once at startup (**try this on a copy first**), and older visits get a basic history.
 
 ## Tests
 
 ```bash
-cd backend
-./mvnw test        # 29 tests on in-memory H2 (no MySQL needed): invitations, duplicates, editing, the gate, check-in and out rules, search, statistics, roles, parallel check-ins and invitations
+cd backend && ./mvnw test      # 43 tests on in-memory H2: gate rules, roles, history, search, parallel changes
+cd frontend && npm test        # unit tests
+cd frontend && npm run e2e     # browser tests; starts its own H2 backend (ports 8104 and 5104 must be free), uses installed Edge
 ```
 
-API walkthrough with the Postman CLI (backend must be running; the run is repeatable):
+The browser tests cover both roles, four screen widths, keyboard use and axe (light and dark).
+
+API walkthrough with the Postman CLI (backend must be running; the run is repeatable): 55 requests, 89 assertions.
 
 ```bash
 postman collection run docs/postman/Visitors.postman_collection.json
 ```
 
-It runs 42 requests (65 assertions). It registers a fresh employee and uses random phone numbers and names each run, so it can be run many times. You can also import the file into the Postman app.
-
 ## Configuration
 
 Environment variables override the defaults in `application.properties`:
 `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET` (32+ characters) are required: the app names any that is missing and stops. The `dev`
-profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data).
-
-## Images
-
-The login-page photos in `frontend/public/hero` come from [Pexels](https://www.pexels.com) (free licence)
-and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `PEXELS_API_KEY`).
+profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data), `APP_TIMEZONE` (default `Asia/Kolkata`). The booking limit and undo window are `app.visit.*` in `application.properties`.
 
 ## Known limitations
 
-- No photo, ID capture, badge printing or SMS to the visitor.
-- Filtering and search are done in memory (Java Streams), which is fine for one office but would need paging for a large site.
+- No photo capture, badge printing, scannable QR code, email or SMS.
+- Visitors' names and phone numbers are kept indefinitely; there is no deletion on request.
 - Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.
