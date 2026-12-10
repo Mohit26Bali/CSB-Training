@@ -1,0 +1,57 @@
+import { expect, test } from '@playwright/test'
+import { gate, localDate, newEmployee, newVisit, phone, signIn, unique } from './helpers'
+
+test('a wrong password says so, in words, and stays on the form', async ({ page }) => {
+  await page.goto('/login')
+  await page.getByLabel('Username').fill('aarav.sharma')
+  await page.getByLabel('Password').fill('not-the-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('alert')).toContainText(/invalid|incorrect|wrong/i)
+})
+
+test('register, invite with field errors, get a pass, edit and cancel', async ({ page }) => {
+  await page.goto('/register')
+  const tag = unique()
+  await page.getByLabel('Full name').fill(`New Person ${tag}`)
+  await page.getByLabel('Username').fill(`new.${tag}`)
+  await page.getByLabel('Password').fill('password123')
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await expect(page).toHaveURL(/\/invitations$/)
+
+  await page.getByRole('button', { name: 'Invite a visitor' }).click()
+  const d = page.getByRole('dialog')
+  await d.getByRole('button', { name: 'Invite', exact: true }).click()
+  await expect(d.getByText('Visitor name is required')).toBeVisible()
+  await d.getByLabel('Visitor’s name').fill('Rakesh Test')
+  await d.getByLabel('Phone').fill(phone())
+  await d.getByLabel('Purpose of the visit').fill('Interview')
+  await d.getByLabel('Date').fill(localDate(120))
+  await d.getByRole('button', { name: 'Invite', exact: true }).click()
+  await expect(d.getByText(/at most 90 days ahead/)).toBeVisible()
+  await d.getByLabel('Date').fill(localDate(1))
+  await d.getByRole('button', { name: 'Invite', exact: true }).click()
+  await expect(page).toHaveURL(/\/invitations\/\d+$/)
+  await expect(page.getByRole('region', { name: 'Visitor pass' })).toContainText(/VP-\d{6}/)
+
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await d.getByLabel('Visitor’s name').fill('Sunita Test')
+  await d.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('region', { name: 'History' })).toContainText('Rakesh Test → Sunita Test')
+  await page.getByRole('button', { name: 'Cancel invitation' }).click()
+  await d.getByRole('button', { name: 'Cancel invitation' }).click()
+  await expect(page.getByText('Cancelled', { exact: true }).first()).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Visitor pass' })).toHaveCount(0)
+})
+
+test('the host is told who has arrived, without identification, and the gate stays closed to them', async ({ page }) => {
+  const person = await newEmployee()
+  const v = await newVisit(person.token)
+  await gate(v.id, 'check-in', { idType: 'PAN', idLast4: '77ZZ' })
+  await signIn(page, person.username, person.password, /\/invitations$/)
+  await expect(page.getByText('1 visitor of yours is in the building')).toBeVisible()
+  await page.getByRole('link', { name: v.name, exact: true }).click()
+  await expect(page.getByRole('region', { name: 'History' })).toContainText('Checked in')
+  await expect(page.getByText('77ZZ')).toHaveCount(0)
+  await page.goto('/gate')
+  await expect(page).toHaveURL(/\/invitations$/)
+})

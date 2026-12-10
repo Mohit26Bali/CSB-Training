@@ -1,171 +1,132 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useState, type FormEvent, type ReactNode } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
-import { securityApi } from '../../api/endpoints'
-import type { Visit, VisitStatus } from '../../api/types'
-import { useToast } from '../../components/Toast'
-import { Button, EmptyState, ErrorState, formatDate, formatDay, LoadingState, PageHeader, StatusBadge } from '../../components/ui'
-import { useDebounced } from '../../hooks'
+import { gateApi } from '../../api/endpoints'
+import type { VisitStatus } from '../../api/types'
+import { WalkInDialog } from '../../components/Dialogs'
+import { Notice, Pager, SearchBox } from '../../components/parts'
+import { GateActions, VisitCard } from '../../components/VisitParts'
+import { Button, EmptyState, ErrorState, Field, LoadingState, PageHeader, Segmented } from '../../components/ui'
+import { cleanFilter, plural } from '../../format'
+import { useDebounced, useMediaQuery } from '../../hooks'
 
-type Tab = 'ALL' | VisitStatus
-const tabs: Tab[] = ['ALL', 'EXPECTED', 'CHECKED_IN', 'CHECKED_OUT']
-const label: Record<Tab, string> = { ALL: 'Everyone', EXPECTED: 'Still expected', CHECKED_IN: 'Inside now', CHECKED_OUT: 'Left', CANCELLED: 'Cancelled' }
+const TABS: { value: '' | VisitStatus; label: string }[] = [
+  { value: '', label: 'Everyone' },
+  { value: 'EXPECTED', label: 'Still expected' },
+  { value: 'CHECKED_IN', label: 'Inside' },
+  { value: 'CHECKED_OUT', label: 'Left' },
+  { value: 'REFUSED', label: 'Refused' },
+  { value: 'CANCELLED', label: 'Cancelled' },
+]
 
-function Stat({ title, value, tone }: { title: string; value: number; tone?: string }) {
+function Count({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{title}</p>
-      <p className={`mt-1 text-3xl font-semibold tabular-nums ${tone ?? 'text-slate-900'}`}>{value}</p>
+    <div className="card p-2 sm:p-4">
+      <p className="text-xs text-muted sm:text-sm">{label}</p>
+      <p className="font-display text-2xl sm:text-3xl">{value}</p>
     </div>
   )
 }
 
-export function GatePage() {
-  const toast = useToast()
-  const queryClient = useQueryClient()
-  const [tab, setTab] = useState<Tab>('ALL')
-  const [search, setSearch] = useState('')
-  const [pass, setPass] = useState('')
-  const [date, setDate] = useState('')
-  const debouncedSearch = useDebounced(search)
-  const stats = useQuery({ queryKey: ['security', 'stats'], queryFn: securityApi.stats })
-  const list = useQuery({
-    queryKey: ['security', 'list', date, tab, debouncedSearch],
-    queryFn: () => securityApi.list(date || undefined, tab === 'ALL' ? undefined : tab, debouncedSearch || undefined),
-    placeholderData: (previous) => previous,
-    refetchInterval: 30000, // the gate screen stays live
-  })
-
-  const checkIn = useMutation({
-    mutationFn: (v: Visit) => securityApi.checkIn(v.id),
-    onSuccess: (v) => toast.success(`${v.visitorName} is checked in. Host: ${v.hostName}`),
-    onError: (err) => toast.error(errorMessage(err)),
-    onSettled: () => queryClient.invalidateQueries(),
-  })
-  const checkOut = useMutation({
-    mutationFn: (v: Visit) => securityApi.checkOut(v.id),
-    onSuccess: (v) => toast.success(`${v.visitorName} is checked out`),
-    onError: (err) => toast.error(errorMessage(err)),
-    onSettled: () => queryClient.invalidateQueries(),
-  })
-  const lookup = useMutation({
-    mutationFn: (code: string) => securityApi.byPass(code),
-    onSuccess: (v) => {
-      setSearch(v.passCode)
-      setDate('')
-      setTab('ALL')
-      toast.success(`Found ${v.visitorName}`)
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  })
-  const busy = checkIn.isPending || checkOut.isPending
-  const busyId = checkIn.isPending ? checkIn.variables?.id : checkOut.isPending ? checkOut.variables?.id : undefined
-
-  function find(e: FormEvent) {
-    e.preventDefault()
-    if (pass.trim()) lookup.mutate(pass)
-  }
-
-  const s = stats.data
-  const showingToday = date === '' && debouncedSearch === ''
-
+function PassLookup() {
+  const navigate = useNavigate()
+  const [code, setCode] = useState('')
+  const find = useMutation({ mutationFn: () => gateApi.byPass(code.trim()), onSuccess: (v) => navigate(`/gate/${v.id}`) })
   return (
-    <>
-      <PageHeader title="Gate" subtitle={showingToday ? 'Visitors expected today. The list refreshes itself every half minute.' : 'Search results and other days.'} />
-
-      {s && (
-        <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Stat title="Expected today" value={s.expectedToday} />
-          <Stat title="Not yet arrived" value={s.notYetArrived} tone="text-amber-600" />
-          <Stat title="Inside now" value={s.insideNow} tone="text-emerald-600" />
-          <Stat title="Left today" value={s.checkedOutToday} />
+    <form
+      className="card mb-5 flex flex-wrap items-end gap-3 p-4"
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault()
+        if (code.trim()) find.mutate()
+      }}
+    >
+      <div className="min-w-0 flex-1">
+        <Field label="Pass code" placeholder="VP-100001" value={code} onChange={(e) => setCode(e.target.value)} autoCapitalize="characters" />
+      </div>
+      <Button type="submit" loading={find.isPending}>
+        Find visitor
+      </Button>
+      {find.isError && (
+        <div className="w-full">
+          <Notice tone="bad">{errorMessage(find.error)}</Notice>
         </div>
       )}
+    </form>
+  )
+}
 
-      <form onSubmit={find} className="mb-5 flex flex-wrap gap-3 rounded-xl border border-brand-100 bg-brand-50 p-4">
-        <label htmlFor="pass" className="sr-only">
-          Pass code
-        </label>
-        <input id="pass" value={pass} onChange={(e) => setPass(e.target.value)} placeholder="Type or scan a pass code, e.g. VP-100001" className="min-w-64 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm uppercase" />
-        <Button type="submit" loading={lookup.isPending}>
-          Find visitor
-        </Button>
-      </form>
-
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div role="tablist" aria-label="Filter by status" className="flex gap-1 overflow-x-auto">
-          {tabs.map((t) => (
-            <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${tab === t ? 'bg-brand-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
-              {label[t]}
-            </button>
-          ))}
+export function GatePage() {
+  const [status, setStatus] = useState<'' | VisitStatus>('')
+  const [search, setSearch] = useState('')
+  const [date, setDate] = useState('')
+  const [page, setPage] = useState(0)
+  const [walkIn, setWalkIn] = useState(false)
+  const [choosingDate, setChoosingDate] = useState(false)
+  const roomy = useMediaQuery('(min-width: 640px)')
+  const size = roomy ? 20 : 10
+  const term = useDebounced(search.trim())
+  const filter = cleanFilter({ status: status || undefined, search: term, date, page, size })
+  const list = useQuery({ queryKey: ['gate', filter], queryFn: () => gateApi.list(filter), placeholderData: (previous) => previous, refetchInterval: 30_000 })
+  const stats = useQuery({ queryKey: ['stats'], queryFn: gateApi.stats, refetchInterval: 30_000 })
+  const overstays = useQuery({ queryKey: ['overstays'], queryFn: gateApi.overstays, refetchInterval: 30_000 })
+  const reset = (fn: () => void) => {
+    fn()
+    setPage(0)
+  }
+  return (
+    <>
+      <PageHeader title="Gate" subtitle="Today’s visitors. A search looks across all days." actions={<Button onClick={() => setWalkIn(true)}>Walk-in visitor</Button>} />
+      {stats.data && (
+        <div className="mb-4 grid grid-cols-4 gap-2 sm:gap-3">
+          <Count label="Expected today" value={stats.data.expectedToday} />
+          <Count label="Not yet arrived" value={stats.data.notYetArrived} />
+          <Count label="Inside now" value={stats.data.insideNow} />
+          <Count label="Left today" value={stats.data.checkedOutToday} />
         </div>
-        <div className="ml-auto flex flex-wrap gap-3">
-          <input type="search" aria-label="Search visitors" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name, phone, company or host" className="w-56 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
-          <input type="date" aria-label="Show a day" value={date} onChange={(e) => setDate(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
-          {(date || search) && (
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setDate('')
-                setSearch('')
-                setPass('')
-              }}
-            >
-              Back to today
-            </Button>
-          )}
-        </div>
+      )}
+      {overstays.data && overstays.data.length > 0 && (
+        <section aria-label="Not checked out" className="mb-5 space-y-3">
+          <h2 className="font-display text-xl text-bad">{plural(overstays.data.length, 'visitor')} not checked out from an earlier day</h2>
+          <ul className="space-y-3">
+            {overstays.data.slice(0, 5).map((v) => (
+              <li key={v.id}>
+                <VisitCard v={v} gate extra={<GateActions visit={v} inList />} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <PassLookup />
+      <div className="mb-4 max-w-full overflow-x-auto border-b border-line">
+        <Segmented label="Show" value={status} options={TABS} onChange={(v) => reset(() => setStatus(v))} />
       </div>
-
-      {list.isPending ? (
-        <LoadingState />
-      ) : list.isError ? (
-        <ErrorState message={errorMessage(list.error)} onRetry={() => list.refetch()} />
-      ) : list.data.length === 0 ? (
-        <EmptyState title={showingToday ? 'Nobody is expected today' : 'No visitors found'} />
-      ) : (
-        <ul className="space-y-3">
+      <div className="mb-5 grid gap-3 sm:grid-cols-3">
+        <div className="sm:col-span-2">
+          <SearchBox label="Search" value={search} placeholder="Name, phone, company, host or pass" onChange={(v) => reset(() => setSearch(v))} />
+        </div>
+        {!roomy && !choosingDate && !date ? (
+          <Button variant="secondary" onClick={() => setChoosingDate(true)}>
+            Choose a date
+          </Button>
+        ) : (
+          <Field label="Date" type="date" value={date} onChange={(e) => reset(() => setDate(e.target.value))} />
+        )}
+      </div>
+      {list.isLoading && <LoadingState label="Loading the list…" />}
+      {list.isError && <ErrorState message={errorMessage(list.error)} onRetry={() => void list.refetch()} />}
+      {list.data?.length === 0 && <EmptyState title="Nobody here" hint="Try another tab, day or word." />}
+      {list.data && list.data.length > 0 && (
+        <ul aria-label="Visitors" className="grid gap-3 xl:grid-cols-2">
           {list.data.map((v) => (
-            <li key={v.id} className={`rounded-xl border bg-white p-4 shadow-sm ${v.status === 'CHECKED_IN' ? 'border-emerald-300' : 'border-slate-200'}`}>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-lg font-semibold text-slate-900">{v.visitorName}</h2>
-                    <StatusBadge status={v.status} />
-                    <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-700">{v.passCode}</span>
-                    {v.lapsed && <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-800">Did not come</span>}
-                  </div>
-                  <p className="text-sm text-slate-600">
-                    {v.company ? `${v.company} · ` : ''}
-                    {v.phone}
-                  </p>
-                  <p className="text-sm text-slate-700">
-                    {v.purpose} <span className="text-slate-500">· to see {v.hostName}</span>
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    {formatDay(v.expectedDate)}
-                    {v.expectedTime && ` at ${v.expectedTime.slice(0, 5)}`}
-                    {v.checkedInAt && ` · in ${formatDate(v.checkedInAt)}${v.status === 'CHECKED_IN' ? `, inside ${v.minutesInside} min` : `, out ${formatDate(v.checkedOutAt)}`}`}
-                  </p>
-                </div>
-                <div className="flex gap-2">
-                  {v.canCheckIn && (
-                    <Button loading={busyId === v.id && checkIn.isPending} disabled={busy} onClick={() => checkIn.mutate(v)}>
-                      Check in
-                    </Button>
-                  )}
-                  {v.canCheckOut && (
-                    <Button variant="secondary" loading={busyId === v.id && checkOut.isPending} disabled={busy} onClick={() => checkOut.mutate(v)}>
-                      Check out
-                    </Button>
-                  )}
-                </div>
-              </div>
+            <li key={v.id}>
+              <VisitCard v={v} gate extra={<GateActions visit={v} inList />} />
             </li>
           ))}
         </ul>
       )}
+      {list.data && <Pager page={page} onPage={setPage} count={list.data.length} size={size} />}
+      {walkIn && <WalkInDialog onClose={() => setWalkIn(false)} />}
     </>
   )
 }

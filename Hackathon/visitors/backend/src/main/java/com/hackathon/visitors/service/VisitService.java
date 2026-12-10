@@ -500,10 +500,12 @@ public class VisitService {
         return value;
     }
 
-    /** The digits typed, to look for inside phone numbers; null if there are none. */
+    /** Phone numbers are searched only when what was typed looks like one, so "Room 12" does not match every number with 12 in it. */
     private static String phoneLike(String search) {
-        String digits = search == null ? "" : search.replaceAll("[^0-9+]", "");
-        return digits.isEmpty() ? null : "%" + digits + "%";
+        if (search == null || !search.matches("[0-9+() -]*[0-9][0-9+() -]*")) {
+            return null;
+        }
+        return "%" + search.replaceAll("[^0-9+]", "") + "%";
     }
 
     private static String upper(String text) {

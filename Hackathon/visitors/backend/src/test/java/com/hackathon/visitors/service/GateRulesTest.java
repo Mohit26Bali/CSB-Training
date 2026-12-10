@@ -196,6 +196,15 @@ class GateRulesTest {
     }
 
     @Test
+    void aNameWithDigitsInItDoesNotMatchPhoneNumbers() {
+        invite("Walker 12", "9000000001", today);
+        invite("Someone", "9845012345", today);
+        guard();
+        assertEquals(1, service.gateList(null, null, "walker 12").size());
+        assertEquals(1, service.gateList(null, null, "98450 12").size());
+    }
+
+    @Test
     void refusingAndCheckingInAtOnceHasOneWinner() throws Exception {
         for (int i = 0; i < 4; i++) {
             VisitResponse v = invite("Race " + i, "984501130" + i, today);
