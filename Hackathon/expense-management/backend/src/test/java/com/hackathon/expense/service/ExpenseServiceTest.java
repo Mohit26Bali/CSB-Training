@@ -46,9 +46,13 @@ class ExpenseServiceTest {
     @Autowired ExpenseService service;
     @Autowired ExpenseRepository expenseRepository;
     @Autowired UserRepository userRepository;
+    @Autowired com.hackathon.expense.repo.ReceiptRepository receiptRepository;
+    @Autowired com.hackathon.expense.repo.ExpenseEventRepository eventRepository;
 
     @BeforeEach
     void setUp() {
+        receiptRepository.deleteAll();
+        eventRepository.deleteAll();
         expenseRepository.deleteAll();
         userRepository.deleteAll();
         userRepository.save(new User("mgr", "x", "Manager One", Role.MANAGER));
@@ -69,7 +73,8 @@ class ExpenseServiceTest {
 
     private ExpenseResponse submit(String employee, String amount) {
         loginAs(employee, Role.EMPLOYEE);
-        return service.submit(employee, request(LocalDate.now(), "TRAVEL", amount));
+        ExpenseResponse saved = service.submit(employee, request(LocalDate.now(), "TRAVEL", amount));
+        return service.attach(employee, saved.id(), "taxi.pdf", "%PDF-1.4 receipt".getBytes());
     }
 
     private static ExpenseRequest request(LocalDate date, String category, String amount) {
@@ -104,10 +109,12 @@ class ExpenseServiceTest {
     }
 
     @Test
-    void managersCannotSubmitExpenses() {
+    void managersCanClaimTooButAnotherManagerDecides() {
         loginAs("mgr", Role.MANAGER);
-        assertThrows(AccessDeniedException.class,
-                () -> service.submit("mgr", request(LocalDate.now(), "TRAVEL", "100")));
+        ExpenseResponse own = service.submit("mgr", request(LocalDate.now(), "TRAVEL", "100"));
+        assertThrows(ForbiddenActionException.class, () -> service.approve(own.id(), "mgr"));
+        loginAs("mgr2", Role.MANAGER);
+        assertEquals("APPROVED", service.approve(own.id(), "mgr2").status());
     }
 
     // ----- visibility -----

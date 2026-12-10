@@ -90,8 +90,14 @@ public class DataInitializer implements CommandLineRunner {
     private final ExpenseRepository expenseRepository;
     private final PasswordEncoder passwordEncoder;
 
+    private final java.time.Clock clock;
+    private final com.hackathon.expense.repo.ReceiptRepository receiptRepository;
+
     public DataInitializer(UserRepository userRepository, ExpenseRepository expenseRepository,
-                           PasswordEncoder passwordEncoder) {
+                           PasswordEncoder passwordEncoder, java.time.Clock clock,
+                           com.hackathon.expense.repo.ReceiptRepository receiptRepository) {
+        this.clock = clock;
+        this.receiptRepository = receiptRepository;
         this.userRepository = userRepository;
         this.expenseRepository = expenseRepository;
         this.passwordEncoder = passwordEncoder;
@@ -121,7 +127,7 @@ public class DataInitializer implements CommandLineRunner {
         List<User> employees = EMPLOYEES.stream().map(e -> userRepository.findByUsername(e[0]).orElseThrow()).toList();
         List<String> managers = MANAGERS.stream().map(m -> m[0]).toList();
         ExpenseCategory[] categories = ExpenseCategory.values();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         List<Expense> expenses = new ArrayList<>();
 
         for (User employee : employees) {
@@ -136,7 +142,7 @@ public class DataInitializer implements CommandLineRunner {
 
                 // about a quarter of the claims are from the last 10 days, so the manager's queue is never empty
                 int daysAgo = random.nextInt(100) < 25 ? 1 + random.nextInt(10) : 11 + random.nextInt(65);
-                LocalDate date = LocalDate.now().minusDays(daysAgo);
+                LocalDate date = LocalDate.now(clock).minusDays(daysAgo);
                 Expense expense = new Expense(employee, date, category, amount, (String) template[0]);
                 LocalDateTime submitted = date.atTime(9 + random.nextInt(9), random.nextInt(60))
                         .plusDays(random.nextInt(2));
@@ -156,5 +162,11 @@ public class DataInitializer implements CommandLineRunner {
             }
         }
         expenseRepository.saveAll(expenses);
+        byte[] sample = "%PDF-1.4\n% demo receipt\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        receiptRepository.saveAll(expenses.stream().filter(e -> e.getAmount().intValue() >= 500).map(e -> {
+            com.hackathon.expense.entity.Receipt r = new com.hackathon.expense.entity.Receipt(e);
+            r.replace("demo-receipt.pdf", "application/pdf", sample, e.getSubmittedAt());
+            return r;
+        }).toList());
     }
 }

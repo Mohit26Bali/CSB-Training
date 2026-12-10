@@ -376,7 +376,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"expenseDate\": \"{{today}}\",\n  \"category\": \"TRAVEL\",\n  \"amount\": 1250.5,\n  \"description\": \"Taxi to client office\"\n}",
+              "raw": "{\n  \"expenseDate\": \"{{today}}\",\n  \"category\": \"TRAVEL\",\n  \"amount\": 1250.5,\n  \"description\": \"Taxi to client office\",\n  \"allowDuplicate\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -434,7 +434,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"expenseDate\": \"{{today}}\",\n  \"category\": \"TRAVEL\",\n  \"amount\": 0,\n  \"description\": \"Taxi to client office\"\n}",
+              "raw": "{\n  \"expenseDate\": \"{{today}}\",\n  \"category\": \"TRAVEL\",\n  \"amount\": 0,\n  \"description\": \"Taxi to client office\",\n  \"allowDuplicate\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -487,7 +487,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"expenseDate\": \"{{today}}\",\n  \"category\": \"TRAVEL\",\n  \"amount\": -50,\n  \"description\": \"Taxi to client office\"\n}",
+              "raw": "{\n  \"expenseDate\": \"{{today}}\",\n  \"category\": \"TRAVEL\",\n  \"amount\": -50,\n  \"description\": \"Taxi to client office\",\n  \"allowDuplicate\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -539,7 +539,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"expenseDate\": \"{{future}}\",\n  \"category\": \"TRAVEL\",\n  \"amount\": 1250.5,\n  \"description\": \"Taxi to client office\"\n}",
+              "raw": "{\n  \"expenseDate\": \"{{future}}\",\n  \"category\": \"TRAVEL\",\n  \"amount\": 1250.5,\n  \"description\": \"Taxi to client office\",\n  \"allowDuplicate\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -592,7 +592,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"expenseDate\": \"{{today}}\",\n  \"category\": \"YACHTS\",\n  \"amount\": 1250.5,\n  \"description\": \"Taxi to client office\"\n}",
+              "raw": "{\n  \"expenseDate\": \"{{today}}\",\n  \"category\": \"YACHTS\",\n  \"amount\": 1250.5,\n  \"description\": \"Taxi to client office\",\n  \"allowDuplicate\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -645,7 +645,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"expenseDate\": \"{{today}}\",\n  \"category\": \"\",\n  \"amount\": -1,\n  \"description\": \"\"\n}",
+              "raw": "{\n  \"expenseDate\": \"{{today}}\",\n  \"category\": \"\",\n  \"amount\": -1,\n  \"description\": \"\",\n  \"allowDuplicate\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -983,6 +983,45 @@
           ]
         },
         {
+          "name": "Attach the receipt",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/pdf"
+              }
+            ],
+            "url": "{{baseUrl}}/api/expenses/{{expenseId}}/receipt?name=taxi.pdf",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{employeeToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "%PDF-1.4 walkthrough receipt"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Answer\", () => { const j = pm.response.json(); pm.expect(j.hasReceipt).to.be.true; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Approve",
           "request": {
             "method": "PUT",
@@ -1204,7 +1243,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"expenseDate\": \"{{today}}\",\n  \"category\": \"MEALS\",\n  \"amount\": 480,\n  \"description\": \"Working lunch\"\n}",
+              "raw": "{\n  \"expenseDate\": \"{{today}}\",\n  \"category\": \"MEALS\",\n  \"amount\": 480,\n  \"description\": \"Working lunch\",\n  \"allowDuplicate\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1643,7 +1682,7 @@
           ]
         },
         {
-          "name": "Manager cannot submit expenses",
+          "name": "A manager can claim too (another manager decides)",
           "request": {
             "method": "POST",
             "header": [
@@ -1674,7 +1713,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"expenseDate\": \"{{today}}\",\n  \"category\": \"TRAVEL\",\n  \"amount\": 1250.5,\n  \"description\": \"Taxi to client office\"\n}",
+              "raw": "{\n  \"expenseDate\": \"{{today}}\",\n  \"category\": \"TRAVEL\",\n  \"amount\": 1250.5,\n  \"description\": \"Taxi to client office\",\n  \"allowDuplicate\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1688,14 +1727,15 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 403\", () => pm.response.to.have.status(403));"
+                  "pm.test(\"Status is 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set(\"mgrClaim\", pm.response.json().id);"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Manager cannot use the employee list",
+          "name": "A manager sees only their own claims on the claimant list",
           "request": {
             "method": "GET",
             "header": [],
@@ -1727,7 +1767,630 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Answer\", () => { const j = pm.response.json(); pm.expect(j.every(e => e.employeeUsername === \"manager\")).to.be.true; });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "8. Added in the hardening pass: receipts, limits, changes, two approvals and payment",
+      "item": [
+        {
+          "name": "Health is public",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/health",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Answer\", () => { const j = pm.response.json(); pm.expect(j.status).to.eql(\"UP\"); pm.expect(pm.response.headers.has(\"X-Request-Id\")).to.be.true; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A manager cannot approve their own claim",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": "{{baseUrl}}/api/manager/expenses/{{mgrClaim}}/approve",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
                   "pm.test(\"Status is 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Over the limit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/expenses",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{employeeToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expenseDate\":\"{{today}}\",\"category\":\"TRAVEL\",\"amount\":500001,\"description\":\"Too much\",\"allowDuplicate\":true}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Answer\", () => { const j = pm.response.json(); pm.expect(j.fieldErrors.amount).to.exist; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Too old",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/expenses",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{employeeToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expenseDate\":\"2020-01-01\",\"category\":\"MEALS\",\"amount\":10,\"description\":\"Old lunch\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Answer\", () => { const j = pm.response.json(); pm.expect(j.fieldErrors.expenseDate).to.exist; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A large claim",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/expenses",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{employeeToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expenseDate\":\"{{today}}\",\"category\":\"TRAINING\",\"amount\":60000,\"description\":\"Conference\",\"allowDuplicate\":true}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set(\"bigId\", pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "The same again needs a confirmation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/expenses",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{employeeToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expenseDate\":\"{{today}}\",\"category\":\"TRAINING\",\"amount\":60000,\"description\":\"Conference\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Answer\", () => { const j = pm.response.json(); pm.expect(j.message).to.include(\"Confirm\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "It cannot be approved without a receipt",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": "{{baseUrl}}/api/manager/expenses/{{bigId}}/approve",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A file that is not a receipt is refused",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/pdf"
+              }
+            ],
+            "url": "{{baseUrl}}/api/expenses/{{bigId}}/receipt",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{employeeToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "<script>alert(1)</script>"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Return it for changes",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/manager/expenses/{{bigId}}/return",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"note\": \"Which conference?\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Answer\", () => { const j = pm.response.json(); pm.expect(j.status).to.eql(\"RETURNED\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "The employee corrects it",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/expenses/{{bigId}}",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{employeeToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expenseDate\":\"{{today}}\",\"category\":\"TRAINING\",\"amount\":60000,\"description\":\"Cloud summit\",\"allowDuplicate\":true}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Answer\", () => { const j = pm.response.json(); pm.expect(j.status).to.eql(\"PENDING\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Add the receipt",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/pdf"
+              }
+            ],
+            "url": "{{baseUrl}}/api/expenses/{{bigId}}/receipt?name=ticket.pdf",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{employeeToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "%PDF-1.4 ticket"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "First of two approvals",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": "{{baseUrl}}/api/manager/expenses/{{bigId}}/approve",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Answer\", () => { const j = pm.response.json(); pm.expect(j.status).to.eql(\"AWAITING_SECOND\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "The same manager cannot give the second",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": "{{baseUrl}}/api/manager/expenses/{{bigId}}/approve",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "The history shows it",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/expenses/{{bigId}}/history",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{employeeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Answer\", () => { const j = pm.response.json(); pm.expect(j.length).to.be.above(4); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Pay the approved taxi claim",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/manager/payments",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"ids\":[{{expenseId}}],\"reference\":\"NEFT-WALKTHROUGH\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Answer\", () => { const j = pm.response.json(); pm.expect(j[0].status).to.eql(\"PAID\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Paying it twice is a conflict",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/manager/payments",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"ids\":[{{expenseId}}],\"reference\":\"NEFT-AGAIN\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Export for accounts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/manager/expenses/export?from=2020-01-01&to=2099-01-01",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"CSV\", () => { pm.expect(pm.response.text()).to.include(\"NEFT-WALKTHROUGH\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lists are paged",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/manager/expenses?page=0&size=2",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Answer\", () => { const j = pm.response.json(); pm.expect(j.length).to.eql(2); });"
                 ]
               }
             }

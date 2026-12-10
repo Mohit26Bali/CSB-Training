@@ -34,6 +34,8 @@ class ApiSecurityTest {
 
     @Autowired WebApplicationContext context;
     @Autowired UserRepository userRepository;
+    @Autowired com.hackathon.expense.repo.ReceiptRepository receiptRepository;
+    @Autowired com.hackathon.expense.repo.ExpenseEventRepository eventRepository;
     @Autowired ExpenseRepository expenseRepository;
     @Autowired PasswordEncoder passwordEncoder;
     @Autowired JwtService jwtService;
@@ -47,6 +49,8 @@ class ApiSecurityTest {
     @BeforeEach
     void setUp() {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        receiptRepository.deleteAll();
+        eventRepository.deleteAll();
         expenseRepository.deleteAll();
         userRepository.deleteAll();
         userRepository.save(new User("manager", passwordEncoder.encode("manager123"), "Manager", Role.MANAGER));
@@ -83,11 +87,12 @@ class ApiSecurityTest {
     }
 
     @Test
-    void managersCannotUseEmployeeApis() throws Exception {
-        mvc.perform(get("/api/expenses/my").header("Authorization", managerToken)).andExpect(status().isForbidden());
+    void managersCanClaimButOnlySeeTheirOwnUnderTheClaimantApi() throws Exception {
+        mvc.perform(get("/api/expenses/my").header("Authorization", managerToken)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
         mvc.perform(post("/api/expenses").header("Authorization", managerToken)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(expenseJson(LocalDate.now().toString(), "MEALS", "10", "x"))).andExpect(status().isForbidden());
+                .content(expenseJson(LocalDate.now().toString(), "MEALS", "10", "x"))).andExpect(status().isCreated());
     }
 
     @Test

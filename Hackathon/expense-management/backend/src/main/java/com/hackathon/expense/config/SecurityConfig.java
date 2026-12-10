@@ -58,11 +58,11 @@ public class SecurityConfig {
                     .accessDeniedHandler(accessDeniedHandler))
             .authorizeHttpRequests(auth -> auth
                     .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                    .requestMatchers("/api/auth/login", "/api/auth/register").permitAll()
+                    .requestMatchers("/api/auth/login", "/api/auth/register", "/api/health").permitAll()
                     // RULES-BEGIN (the generator replaces these lines for each new project)
                     .requestMatchers("/api/manager/**").hasRole("MANAGER")
                     .requestMatchers("/api/expenses/categories").authenticated()
-                    .requestMatchers("/api/expenses/**").hasRole("EMPLOYEE")
+                    .requestMatchers("/api/expenses/**").hasAnyRole("EMPLOYEE", "MANAGER")
                     // RULES-END
                     .anyRequest().authenticated())
             .addFilterBefore(new JwtAuthenticationFilter(jwtService, userDetailsService),
