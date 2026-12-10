@@ -1,195 +1,141 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
-import { ApiError, errorMessage } from '../../api/client'
+import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { errorMessage } from '../../api/client'
 import { recruiterApi } from '../../api/endpoints'
 import type { Referral, ReferralStatus } from '../../api/types'
-import { Pipeline } from '../../components/Pipeline'
-import { useToast } from '../../components/Toast'
-import { Button, EmptyState, ErrorState, formatDate, LoadingState, Modal, PageHeader, statusLabel, TextAreaField } from '../../components/ui'
-import { useDebounced } from '../../hooks'
+import { MoveDialog } from '../../components/Dialogs'
+import { Pager, SearchBox } from '../../components/parts'
+import { Button, EmptyState, ErrorState, LoadingState, PageHeader, Segmented, SelectField, StatusBadge } from '../../components/ui'
+import { cleanFilter, countOf, formatDay, moveLabel, STATUSES, statusLabel } from '../../format'
+import { useDebounced, useMediaQuery } from '../../hooks'
 
-type Tab = 'ALL' | ReferralStatus
-const tabs: Tab[] = ['SUBMITTED', 'SCREENING', 'INTERVIEW', 'SELECTED', 'REJECTED', 'ALL']
-
-export function RecruiterReferralsPage() {
-  const [tab, setTab] = useState<Tab>('SUBMITTED')
-  const [jobId, setJobId] = useState('')
-  const [search, setSearch] = useState('')
-  const [moving, setMoving] = useState<{ referral: Referral; to: ReferralStatus } | null>(null)
-  const debouncedSearch = useDebounced(search)
-
-  const status = tab === 'ALL' ? undefined : tab
-  const list = useQuery({
-    queryKey: ['recruiter', 'referrals', status, jobId, debouncedSearch],
-    queryFn: () => recruiterApi.referrals({ status, jobId: jobId ? Number(jobId) : undefined, search: debouncedSearch || undefined }),
-    placeholderData: (previous) => previous,
-  })
-  const dashboard = useQuery({ queryKey: ['recruiter', 'dashboard'], queryFn: recruiterApi.dashboard })
-  const jobs = useQuery({ queryKey: ['recruiter', 'jobs', 'ALL'], queryFn: () => recruiterApi.jobs() })
-  const counts = new Map((dashboard.data?.byStatus ?? []).map((s) => [s.status, s.count]))
-  const filtered = jobId !== '' || search !== ''
-
+function OpenLink({ r }: { r: Referral }) {
   return (
-    <>
-      <PageHeader title="Referrals" subtitle="Move each referral one stage at a time, or reject it." />
-
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div role="tablist" aria-label="Filter by stage" className="flex gap-1 overflow-x-auto">
-          {tabs.map((t) => (
-            <button
-              key={t}
-              role="tab"
-              aria-selected={tab === t}
-              onClick={() => setTab(t)}
-              className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${
-                tab === t ? 'bg-brand-700 text-white' : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              {t === 'ALL' ? 'All' : statusLabel(t)}
-              {t !== 'ALL' && counts.has(t) && <span className="ml-1 opacity-70">({counts.get(t)})</span>}
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto flex flex-wrap gap-3">
-          <label htmlFor="search" className="sr-only">
-            Search referrals
-          </label>
-          <input
-            id="search"
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search candidate, job or referrer"
-            className="w-60 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-          />
-          <label htmlFor="job" className="sr-only">
-            Filter by job
-          </label>
-          <select id="job" value={jobId} onChange={(e) => setJobId(e.target.value)} className="max-w-56 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
-            <option value="">All jobs</option>
-            {(jobs.data ?? []).map((j) => (
-              <option key={j.id} value={j.id}>
-                {j.title}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {list.isPending ? (
-        <LoadingState />
-      ) : list.isError ? (
-        <ErrorState message={errorMessage(list.error)} onRetry={() => list.refetch()} />
-      ) : list.data.length === 0 ? (
-        <EmptyState title={filtered ? 'No referrals match your filters' : tab === 'SUBMITTED' ? 'No new referrals waiting' : 'Nothing to show'} />
-      ) : (
-        <ul className="space-y-3">
-          {list.data.map((r) => {
-            const forward = r.allowedNext.find((s) => s !== 'REJECTED')
-            return (
-              <li key={r.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="font-medium text-slate-900">{r.candidateName}</p>
-                    <p className="text-sm text-slate-700">
-                      for {r.jobTitle} <span className="text-slate-400">· {r.jobDepartment}</span>
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      {r.candidateEmail}
-                      {r.candidatePhone && ` · ${r.candidatePhone}`}
-                      {r.resumeUrl && (
-                        <>
-                          {' · '}
-                          <a href={r.resumeUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-brand-700 hover:underline">
-                            Resume
-                          </a>
-                        </>
-                      )}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500">
-                      Referred by {r.referrerName} on {formatDate(r.submittedAt)}
-                    </p>
-                    {r.notes && <p className="mt-2 text-sm text-slate-600">“{r.notes}”</p>}
-                    {r.statusNote && <p className="mt-2 rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700">Note: {r.statusNote}</p>}
-                  </div>
-                  <div className="flex flex-col items-end gap-3">
-                    <Pipeline status={r.status} />
-                    {r.allowedNext.length > 0 && (
-                      <div className="flex gap-2">
-                        {forward && (
-                          <Button small onClick={() => setMoving({ referral: r, to: forward })}>
-                            Move to {statusLabel(forward).toLowerCase()}
-                          </Button>
-                        )}
-                        {r.allowedNext.includes('REJECTED') && (
-                          <Button variant="secondary" small onClick={() => setMoving({ referral: r, to: 'REJECTED' })}>
-                            Reject
-                          </Button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-
-      {moving && <MoveModal referral={moving.referral} to={moving.to} onClose={() => setMoving(null)} />}
-    </>
+    <Link to={`/recruiter/referrals/${r.id}`} className="link inline-flex min-h-11 items-center font-semibold" aria-label={`Open ${r.number}, ${r.candidateName}`}>
+      {r.number}
+    </Link>
   )
 }
 
-function MoveModal({ referral, to, onClose }: { referral: Referral; to: ReferralStatus; onClose: () => void }) {
-  const toast = useToast()
-  const queryClient = useQueryClient()
-  const [note, setNote] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const reject = to === 'REJECTED'
+function Moves({ r, onMove }: { r: Referral; onMove: (r: Referral, to: ReferralStatus) => void }) {
+  if (r.allowedNext.length === 0) return null
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label={`Actions for ${r.number}`}>
+      {r.allowedNext.map((to, i) => (
+        <Button key={to} compact variant={i === 0 ? 'primary' : 'secondary'} onClick={() => onMove(r, to)} aria-label={`${moveLabel(to)} ${r.number}`}>
+          {moveLabel(to)}
+        </Button>
+      ))}
+    </div>
+  )
+}
 
-  const move = useMutation({
-    mutationFn: () => recruiterApi.move(referral.id, to, note),
-    onSuccess: () => {
-      toast.success(`${referral.candidateName}: ${reject ? 'rejected' : `moved to ${statusLabel(to).toLowerCase()}`}`)
-      queryClient.invalidateQueries()
-      onClose()
-    },
-    onError: (err) => {
-      setError(err instanceof ApiError ? (err.fieldErrors.note ?? err.message) : errorMessage(err))
-      if (err instanceof ApiError && err.status === 409) queryClient.invalidateQueries() // someone else already moved it
-    },
-  })
+export function RecruiterReferralsPage() {
+  const [params] = useSearchParams()
+  const [status, setStatus] = useState<'' | ReferralStatus>((params.get('status') as ReferralStatus | null) ?? '')
+  const [jobId, setJobId] = useState(params.get('jobId') ?? '')
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(0)
+  const [moving, setMoving] = useState<{ referral: Referral; to: ReferralStatus } | null>(null)
+  const wide = useMediaQuery('(min-width: 1280px)')
+  const roomy = useMediaQuery('(min-width: 640px)')
+  const size = roomy ? 20 : 10
+  const term = useDebounced(search.trim())
 
-  function submit(e: FormEvent) {
-    e.preventDefault()
-    setError(null)
-    move.mutate()
+  const filter = cleanFilter({ status: status || undefined, jobId: jobId ? Number(jobId) : undefined, search: term, page, size })
+  const list = useQuery({ queryKey: ['referrals', filter], queryFn: () => recruiterApi.referrals(filter), placeholderData: (previous) => previous, refetchInterval: 30_000 })
+  const dashboard = useQuery({ queryKey: ['dashboard'], queryFn: recruiterApi.dashboard, refetchInterval: 30_000 })
+
+  const reset = (fn: () => void) => {
+    fn()
+    setPage(0)
   }
+  const tabs = (['', ...STATUSES] as const).map((s) => {
+    const n = countOf(dashboard.data?.byStatus, s)
+    return { value: s, label: `${s ? statusLabel(s) : 'Everything'}${n === undefined ? '' : ` (${n})`}` }
+  })
+  const move = (referral: Referral, to: ReferralStatus) => setMoving({ referral, to })
 
   return (
-    <Modal title={reject ? 'Reject this referral?' : `Move to ${statusLabel(to).toLowerCase()}`} onClose={onClose}>
-      <form onSubmit={submit} noValidate className="space-y-4">
-        <p className="text-sm text-slate-600">
-          {referral.candidateName} for {referral.jobTitle}, currently {statusLabel(referral.status).toLowerCase()}.
-          {reject && ' Rejected referrals are final.'}
-        </p>
-        <TextAreaField
-          label={reject ? 'Reason (optional)' : 'Note for the referrer (optional)'}
-          maxLength={255}
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          error={error ?? undefined}
-        />
-        <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose} disabled={move.isPending}>
-            Cancel
-          </Button>
-          <Button type="submit" variant={reject ? 'danger' : 'primary'} loading={move.isPending}>
-            {reject ? 'Reject' : `Move to ${statusLabel(to).toLowerCase()}`}
-          </Button>
+    <>
+      <PageHeader title="Referrals" subtitle="One stage at a time, newest first." />
+      <div className="mb-4 max-w-full overflow-x-auto border-b border-line">
+        <Segmented label="Show" value={status} options={tabs} onChange={(v) => reset(() => setStatus(v))} />
+      </div>
+      <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <SearchBox label="Search" value={search} placeholder="Candidate, role, referrer or REF-1042" onChange={(v) => reset(() => setSearch(v))} />
+        <SelectField label="Job" value={jobId} onChange={(e) => reset(() => setJobId(e.target.value))}>
+          <option value="">Any job</option>
+          {dashboard.data?.byJob.map((j) => (
+            <option key={j.jobId} value={j.jobId}>
+              {j.title}
+            </option>
+          ))}
+        </SelectField>
+      </div>
+
+      {list.isLoading && <LoadingState label="Loading referrals…" />}
+      {list.isError && <ErrorState message={errorMessage(list.error)} onRetry={() => void list.refetch()} />}
+      {list.data?.length === 0 && <EmptyState title="Nothing here" hint="Try another tab or fewer filters." />}
+
+      {list.data && list.data.length > 0 && wide && (
+        <div className="card overflow-x-auto">
+          <table className="w-full border-collapse text-left">
+            <thead>
+              <tr className="border-b border-line text-sm text-muted">
+                <th scope="col" className="px-4 py-3 font-semibold">Candidate</th>
+                <th scope="col" className="px-3 py-3 font-semibold">Stage</th>
+                <th scope="col" className="px-4 py-3 font-semibold">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.data.map((r) => (
+                <tr key={r.id} className="border-b border-line last:border-b-0">
+                  <td className="max-w-lg px-4 py-2">
+                    <OpenLink r={r} /> <span className="break-words font-medium">{r.candidateName}</span>
+                    <p className="text-sm text-muted">
+                      {r.jobTitle} · from {r.referrerName} · {formatDay(r.submittedAt)}
+                    </p>
+                  </td>
+                  <td className="px-3 py-2">
+                    <StatusBadge status={r.status} />
+                  </td>
+                  <td className="px-4 py-2">
+                    <div className="flex justify-end">
+                      <Moves r={r} onMove={move} />
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-      </form>
-    </Modal>
+      )}
+
+      {list.data && list.data.length > 0 && !wide && (
+        <ul className="space-y-3">
+          {list.data.map((r) => (
+            <li key={r.id}>
+              <article className="card space-y-2 p-4" aria-label={`${r.number}, ${r.candidateName}`}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <OpenLink r={r} />
+                  <StatusBadge status={r.status} />
+                </div>
+                <h2 className="break-words font-display text-lg font-semibold">{r.candidateName}</h2>
+                <p className="text-sm text-muted">
+                  {r.jobTitle} · from {r.referrerName} · {formatDay(r.submittedAt)}
+                </p>
+                <Moves r={r} onMove={move} />
+              </article>
+            </li>
+          ))}
+        </ul>
+      )}
+      {list.data && <Pager page={page} onPage={setPage} count={list.data.length} size={size} />}
+      {moving && <MoveDialog referral={moving.referral} to={moving.to} onClose={() => setMoving(null)} />}
+    </>
   )
 }

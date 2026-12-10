@@ -1,0 +1,75 @@
+import { expect, test, type Page } from '@playwright/test'
+import { newEmployee, newJob, newReferral, signInRecruiter, unique } from './helpers'
+
+async function find(page: Page, number: string) {
+  await page.goto('/recruiter/referrals')
+  await page.getByLabel('Search', { exact: true }).fill(number)
+  await expect(page.getByRole('link', { name: new RegExp(`^Open ${number},`) })).toBeVisible()
+}
+
+test('move through the stages with a private note; rejecting needs a message', async ({ page }) => {
+  const person = await newEmployee()
+  const r = await newReferral(person.token)
+  await signInRecruiter(page)
+  await find(page, r.number)
+  const d = page.getByRole('dialog')
+  await page.getByRole('button', { name: `Move to screening ${r.number}` }).click()
+  await d.getByLabel('Private note (optional)').fill('Notice period unknown')
+  await d.getByRole('button', { name: 'Move to screening' }).click()
+  await expect(page.getByRole('button', { name: `Move to interview ${r.number}` })).toBeVisible()
+  await page.getByRole('link', { name: new RegExp(`^Open ${r.number},`) }).click()
+  await expect(page.getByRole('region', { name: 'History' })).toContainText('Notice period unknown')
+  await page.getByRole('button', { name: 'Reject', exact: true }).click()
+  await d.getByRole('button', { name: 'Reject' }).click()
+  await expect(d.getByText(/Tell the referrer why/)).toBeVisible()
+  await d.getByLabel('Message to the referrer').fill('Hired someone else')
+  await d.getByRole('button', { name: 'Reject' }).click()
+  await expect(page.getByRole('region', { name: 'History' })).toContainText('Hired someone else')
+})
+
+test('selecting the last opening closes the job, and the same person elsewhere is shown', async ({ page }) => {
+  const person = await newEmployee()
+  const job = await newJob(1)
+  const r = await newReferral(person.token, job.id)
+  await signInRecruiter(page)
+  await page.goto(`/recruiter/referrals/${r.id}`)
+  const d = page.getByRole('dialog')
+  for (const step of ['Move to screening', 'Move to interview', 'Select']) {
+    await page.getByRole('group', { name: 'Actions' }).getByRole('button', { name: step }).click()
+    await d.getByRole('button', { name: step }).click()
+    await expect(d).toHaveCount(0)
+  }
+  await page.goto('/recruiter/jobs')
+  await page.getByLabel('Search jobs').fill(job.title)
+  const card = page.getByRole('article', { name: job.title })
+  await expect(card).toContainText('1 of 1 opening filled')
+  await expect(card).toContainText('Closed')
+  await card.getByRole('button', { name: `Publish ${job.title}` }).click()
+  await expect(page.getByText(/All openings are filled/)).toBeVisible()
+})
+
+test('create a job with field errors, publish it, and the dashboard links into the list', async ({ page }) => {
+  await signInRecruiter(page)
+  await page.goto('/recruiter/jobs')
+  await page.getByRole('button', { name: 'New job' }).click()
+  const d = page.getByRole('dialog')
+  await d.getByRole('button', { name: 'Save draft' }).click()
+  await expect(d.getByText('Title is required')).toBeVisible()
+  const title = `Made here ${unique()}`
+  await d.getByLabel('Title').fill(title)
+  await d.getByLabel('Department').fill('Quality')
+  await d.getByLabel('Location').fill('Remote')
+  await d.getByLabel('Description').fill('A job')
+  await d.getByLabel('Skills').fill('Java, SQL')
+  await d.getByLabel('Openings').fill('2')
+  await d.getByRole('button', { name: 'Save draft' }).click()
+  await expect(d).toHaveCount(0)
+  await page.getByLabel('Search jobs').fill(title)
+  await page.getByRole('button', { name: `Publish ${title}` }).click()
+  await expect(page.getByRole('button', { name: `Close ${title}` })).toBeVisible()
+  await page.goto('/recruiter')
+  await page.getByRole('link', { name: /^New\s*\d/ }).click()
+  await expect(page).toHaveURL(/status=SUBMITTED/)
+  await page.goto('/recruiter/referrals')
+  await expect(page.getByRole('button', { name: 'Next page' })).toBeEnabled()
+})

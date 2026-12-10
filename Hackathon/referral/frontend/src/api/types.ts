@@ -1,6 +1,6 @@
 export type Role = 'EMPLOYEE' | 'RECRUITER'
 export type JobStatus = 'DRAFT' | 'PUBLISHED' | 'CLOSED'
-export type ReferralStatus = 'SUBMITTED' | 'SCREENING' | 'INTERVIEW' | 'SELECTED' | 'REJECTED'
+export type ReferralStatus = 'SUBMITTED' | 'SCREENING' | 'INTERVIEW' | 'SELECTED' | 'REJECTED' | 'WITHDRAWN'
 
 export interface Job {
   id: number
@@ -14,6 +14,8 @@ export interface Job {
   createdAt: string
   publishedAt: string | null
   referralCount: number
+  openings: number
+  hired: number
 }
 
 export interface JobInput {
@@ -22,10 +24,12 @@ export interface JobInput {
   location: string
   description: string
   skills: string[]
+  openings: number
 }
 
 export interface Referral {
   id: number
+  number: string
   jobId: number
   jobTitle: string
   jobDepartment: string
@@ -35,13 +39,36 @@ export interface Referral {
   candidateEmail: string
   candidatePhone: string | null
   resumeUrl: string | null
+  resumeFile: string | null
   notes: string | null
   status: ReferralStatus
   allowedNext: ReferralStatus[]
   submittedAt: string
-  updatedBy: string | null
+  consentAt: string | null
   updatedAt: string | null
   statusNote: string | null
+}
+
+export interface ReferralEvent {
+  id: number
+  status: ReferralStatus
+  actorName: string
+  message: string | null
+  privateNote: string | null
+  at: string
+}
+
+export interface OtherReferral {
+  id: number
+  number: string
+  jobTitle: string
+  status: ReferralStatus
+}
+
+export interface ReferralDetail {
+  referral: Referral
+  events: ReferralEvent[]
+  otherReferrals: OtherReferral[]
 }
 
 export interface ReferralInput {
@@ -51,6 +78,7 @@ export interface ReferralInput {
   candidatePhone: string
   resumeUrl: string
   notes: string
+  candidateConsent: boolean
 }
 
 export interface StatusCount {
@@ -77,10 +105,13 @@ export interface Dashboard {
   byJob: JobStats[]
 }
 
-export interface ReferralFilter {
+export interface ListFilter {
+  status?: string
   jobId?: number
-  status?: ReferralStatus
+  skill?: string
   search?: string
+  page?: number
+  size?: number
 }
 
 export interface AuthResponse {

@@ -8,6 +8,7 @@ import { LoginPage } from './pages/LoginPage'
 import { RecruiterDashboardPage } from './pages/recruiter/RecruiterDashboardPage'
 import { RecruiterJobsPage } from './pages/recruiter/RecruiterJobsPage'
 import { RecruiterReferralsPage } from './pages/recruiter/RecruiterReferralsPage'
+import { ReferralPage } from './pages/ReferralPage'
 import { RegisterPage } from './pages/RegisterPage'
 
 function Home() {
@@ -17,13 +18,13 @@ function Home() {
 
 function NotFound() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-2 px-4 text-center">
-      <p className="text-5xl font-semibold text-slate-300">404</p>
-      <p className="text-slate-600">That page doesn’t exist.</p>
-      <Link to="/" className="font-medium text-brand-700 hover:underline">
+    <main id="top" className="flex min-h-dvh flex-col items-center justify-center gap-2 px-4 text-center">
+      <p className="font-display text-5xl font-semibold text-muted">404</p>
+      <p className="text-muted">That page does not exist.</p>
+      <Link to="/" className="link">
         Go home
       </Link>
-    </div>
+    </main>
   )
 }
 
@@ -38,6 +39,7 @@ export default function App() {
         <Route element={<Layout />}>
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/referrals" element={<MyReferralsPage />} />
+          <Route path="/referrals/:id" element={<ReferralPage />} />
         </Route>
       </Route>
 
@@ -45,6 +47,7 @@ export default function App() {
         <Route element={<Layout />}>
           <Route path="/recruiter" element={<RecruiterDashboardPage />} />
           <Route path="/recruiter/referrals" element={<RecruiterReferralsPage />} />
+          <Route path="/recruiter/referrals/:id" element={<ReferralPage />} />
           <Route path="/recruiter/jobs" element={<RecruiterJobsPage />} />
         </Route>
       </Route>

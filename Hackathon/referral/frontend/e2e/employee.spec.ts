@@ -1,0 +1,73 @@
+import { expect, test } from '@playwright/test'
+import { move, newEmployee, newJob, newReferral, signIn, unique } from './helpers'
+
+const pdf = { name: 'cv.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%test\n') }
+
+test('a wrong password says so, in words, and stays on the form', async ({ page }) => {
+  await page.goto('/login')
+  await page.getByLabel('Username').fill('aarav.sharma')
+  await page.getByLabel('Password').fill('not-the-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('alert')).toContainText(/invalid|incorrect|wrong/i)
+})
+
+test('register, refer with field errors, consent and a resume', async ({ page }) => {
+  const job = await newJob()
+  await page.goto('/register')
+  const tag = unique()
+  await page.getByLabel('Full name').fill(`New Person ${tag}`)
+  await page.getByLabel('Username').fill(`new.${tag}`)
+  await page.getByLabel('Password').fill('password123')
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await expect(page).toHaveURL(/\/jobs$/)
+
+  await page.getByLabel('Search roles').fill(job.title)
+  await page.getByRole('button', { name: `Refer someone for ${job.title}` }).click()
+  const d = page.getByRole('dialog')
+  await d.getByRole('button', { name: 'Send referral' }).click()
+  await expect(d.getByText('Candidate name is required')).toBeVisible()
+  await expect(d.getByText('Confirm that the candidate agreed to be referred')).toBeVisible()
+  await d.getByLabel('Candidate’s name').fill('Meera Test')
+  await d.getByLabel('Candidate’s email').fill(`meera.${tag}@example.com`)
+  await d.getByLabel('The candidate agreed to be referred').check()
+  await d.getByLabel('Resume PDF (optional)').setInputFiles(pdf)
+  await d.getByRole('button', { name: 'Send referral' }).click()
+  await expect(page).toHaveURL(/\/referrals\/\d+$/)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Meera Test')
+  await expect(page.getByRole('region', { name: 'History' })).toContainText('Referred')
+  await page.getByRole('button', { name: 'Open: cv.pdf' }).click()
+  const download = page.waitForEvent('download')
+  await page.getByRole('dialog').getByRole('link', { name: 'Download' }).click()
+  expect((await download).suggestedFilename()).toBe('cv.pdf')
+})
+
+test('only a PDF is taken; withdraw hides the controls', async ({ page }) => {
+  const person = await newEmployee()
+  const r = await newReferral(person.token)
+  await signIn(page, person.username, person.password, /\/jobs$/)
+  await page.goto(`/referrals/${r.id}`)
+  const resume = page.getByRole('region', { name: 'Resume' })
+  await resume.getByLabel('Add a PDF').setInputFiles({ name: 'cv.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') })
+  await expect(resume.getByRole('alert')).toContainText('must be a PDF')
+  await resume.getByLabel('Add a PDF').setInputFiles(pdf)
+  await expect(resume.getByRole('button', { name: 'Open: cv.pdf' })).toBeVisible()
+  await page.getByRole('button', { name: 'Withdraw', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Withdraw it' }).click()
+  await expect(page.getByText('Withdrawn').first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Withdraw', exact: true })).toHaveCount(0)
+  await expect(resume.getByLabel('Replace the PDF')).toHaveCount(0)
+})
+
+test('the referrer reads the message, never the private note, and the recruiter pages stay closed', async ({ page }) => {
+  const person = await newEmployee()
+  const r = await newReferral(person.token)
+  await move(r.id, 'SCREENING', 'We will call this week', 'Hush: ask about salary')
+  await signIn(page, person.username, person.password, /\/jobs$/)
+  await page.goto('/referrals')
+  await expect(page.getByRole('article', { name: `${r.number}, ${r.name}` })).toContainText('We will call this week')
+  await page.getByRole('link', { name: `Open ${r.number}` }).click()
+  await expect(page.getByRole('region', { name: 'History' })).toContainText('We will call this week')
+  await expect(page.getByText('Hush')).toHaveCount(0)
+  await page.goto('/recruiter/referrals')
+  await expect(page).toHaveURL(/\/jobs$/)
+})
