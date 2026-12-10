@@ -1,6 +1,7 @@
 export type Role = 'CUSTOMER' | 'SERVICE_AGENT'
-export type ClaimStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'IN_REPAIR' | 'COMPLETED'
-export type Priority = 'LOW' | 'MEDIUM' | 'HIGH'
+export type ClaimStatus = 'PENDING' | 'NEEDS_INFO' | 'APPROVED' | 'IN_REPAIR' | 'COMPLETED' | 'REJECTED' | 'WITHDRAWN'
+export type ClaimPriority = 'LOW' | 'MEDIUM' | 'HIGH'
+export type RepairOutcome = 'REPAIRED' | 'REPLACED' | 'NO_FAULT_FOUND'
 
 export interface Product {
   id: number
@@ -16,6 +17,8 @@ export interface Product {
   daysLeft: number
   expiringSoon: boolean
   hasActiveClaim: boolean
+  receiptFile: string | null
+  editable: boolean
 }
 
 export interface ProductInput {
@@ -27,38 +30,57 @@ export interface ProductInput {
   warrantyMonths: number
 }
 
-export interface CategoryOption {
-  value: string
-  label: string
-}
-
 export interface Claim {
   id: number
+  number: string
   productId: number
   productName: string
   brand: string
   category: string
   categoryLabel: string
   serialNumber: string
+  purchaseDate: string
+  warrantyMonths: number
   warrantyEnd: string
-  customerUsername: string
+  receiptFile: string | null
   customerName: string
   issueDescription: string
-  priority: Priority
+  priority: ClaimPriority
   status: ClaimStatus
   createdAt: string
-  decidedBy: string | null
-  decidedAt: string | null
+  decidedByName: string | null
   rejectionReason: string | null
-  repairStartedAt: string | null
-  completedAt: string | null
+  outcome: RepairOutcome | null
   resolutionNote: string | null
 }
 
-export interface ClaimInput {
-  productId: number
-  issueDescription: string
-  priority: Priority
+export interface ClaimEvent {
+  id: number
+  type: string
+  actorName: string
+  byAgent: boolean
+  message: string | null
+  at: string
+}
+
+export interface ClaimDetail {
+  claim: Claim
+  events: ClaimEvent[]
+  earlierClaims: Claim[]
+}
+
+export interface SerialHolder {
+  id: number
+  name: string
+  brand: string
+  serialNumber: string
+  ownerName: string
+  removable: boolean
+}
+
+export interface CategoryOption {
+  value: string
+  label: string
 }
 
 export interface StatusCount {
@@ -66,10 +88,12 @@ export interface StatusCount {
   count: number
 }
 
-export interface ClaimFilter {
+export interface ListFilter {
   status?: ClaimStatus
-  priority?: Priority
+  priority?: ClaimPriority
   search?: string
+  page?: number
+  size?: number
 }
 
 export interface AuthResponse {
