@@ -119,7 +119,7 @@ class ApiSecurityTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DELIVERED"));
         mvc.perform(get("/api/manager/dashboard").header("Authorization", manager))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.spentThisMonth").value(18001.0))
-                .andExpect(jsonPath("$.byStatus.length()").value(5));
+                .andExpect(jsonPath("$.byStatus.length()").value(7));
     }
 
     @Test

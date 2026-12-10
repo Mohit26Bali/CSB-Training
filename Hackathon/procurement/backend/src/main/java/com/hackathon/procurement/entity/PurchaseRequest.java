@@ -3,6 +3,9 @@ package com.hackathon.procurement.entity;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -34,6 +37,7 @@ public class PurchaseRequest {
     private String itemName;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 20)
     private ItemCategory category;
 
@@ -48,6 +52,7 @@ public class PurchaseRequest {
     private String justification;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 10)
     private RequestStatus status = RequestStatus.PENDING;
 
@@ -68,6 +73,14 @@ public class PurchaseRequest {
 
     private LocalDateTime deliveredAt;
 
+    /** What was really paid for the whole request, entered when ordering. Until then the estimate stands. */
+    @Column(precision = 14, scale = 2)
+    private BigDecimal actualTotal;
+
+    /** Why it was withdrawn or cancelled. */
+    @Column(length = 255)
+    private String closeReason;
+
     protected PurchaseRequest() {
     }
 
@@ -85,28 +98,48 @@ public class PurchaseRequest {
         return estimatedUnitCost.multiply(BigDecimal.valueOf(quantity));
     }
 
-    public void approve(String manager) {
-        this.status = RequestStatus.APPROVED;
-        this.decidedBy = manager;
-        this.decidedAt = LocalDateTime.now();
+    /** The money this request stands for: the price paid once known, otherwise the estimate. */
+    public BigDecimal getAmount() {
+        return actualTotal != null ? actualTotal : getEstimatedTotal();
     }
 
-    public void reject(String manager, String reason) {
+    public void approve(String manager, LocalDateTime now) {
+        this.status = RequestStatus.APPROVED;
+        this.decidedBy = manager;
+        this.decidedAt = now;
+    }
+
+    public void reject(String manager, String reason, LocalDateTime now) {
         this.status = RequestStatus.REJECTED;
         this.decidedBy = manager;
-        this.decidedAt = LocalDateTime.now();
+        this.decidedAt = now;
         this.rejectionReason = reason;
     }
 
-    public void markOrdered(String reference) {
+    public void markOrdered(String reference, BigDecimal paid, LocalDateTime now) {
         this.status = RequestStatus.ORDERED;
         this.orderReference = reference;
-        this.orderedAt = LocalDateTime.now();
+        this.actualTotal = paid;
+        this.orderedAt = now;
     }
 
-    public void markDelivered() {
+    public void markDelivered(LocalDateTime now) {
         this.status = RequestStatus.DELIVERED;
-        this.deliveredAt = LocalDateTime.now();
+        this.deliveredAt = now;
+    }
+
+    /** Withdrawn by the requester or cancelled by a manager. */
+    public void close(RequestStatus status, String reason) {
+        this.status = status;
+        this.closeReason = reason;
+    }
+
+    public BigDecimal getActualTotal() {
+        return actualTotal;
+    }
+
+    public String getCloseReason() {
+        return closeReason;
     }
 
     public Long getId() {

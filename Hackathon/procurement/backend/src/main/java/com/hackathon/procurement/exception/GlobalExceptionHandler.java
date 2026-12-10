@@ -4,6 +4,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import tools.jackson.databind.DatabindException;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -79,6 +81,13 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorResponse> handleUnreadable(HttpMessageNotReadableException ex) {
+        if (ex.getCause() instanceof DatabindException bad && !bad.getPath().isEmpty()) {
+            String field = bad.getPath().get(bad.getPath().size() - 1).getPropertyName();
+            if (field != null) {
+                String message = "quantity".equals(field) ? "Quantity must be a whole number" : "This value is not valid";
+                return build(HttpStatus.BAD_REQUEST, message, Map.of(field, message));
+            }
+        }
         return build(HttpStatus.BAD_REQUEST, "Request body is missing or not valid JSON");
     }
 

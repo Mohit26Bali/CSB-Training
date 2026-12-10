@@ -13,7 +13,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.hackathon.procurement.dto.OrderRequest;
 import com.hackathon.procurement.dto.ProcurementDashboard;
+import com.hackathon.procurement.dto.CancelRequest;
 import com.hackathon.procurement.dto.PurchaseResponse;
+import com.hackathon.procurement.dto.RequestDetail;
 import com.hackathon.procurement.dto.RejectRequest;
 import com.hackathon.procurement.entity.RequestStatus;
 import com.hackathon.procurement.service.ProcurementService;
@@ -33,8 +35,19 @@ public class ManagerRequestController {
     @GetMapping("/requests")
     public List<PurchaseResponse> list(@RequestParam(required = false) RequestStatus status,
                                        @RequestParam(required = false) String category,
-                                       @RequestParam(required = false) String search) {
-        return service.allRequests(status, category, search);
+                                       @RequestParam(required = false) String search,
+                                       @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
+        return service.allRequests(status, category, search, page, size);
+    }
+
+    @GetMapping("/requests/{id}")
+    public RequestDetail one(@PathVariable Long id) {
+        return service.anyRequest(id);
+    }
+
+    @PutMapping("/requests/{id}/cancel")
+    public PurchaseResponse cancel(@PathVariable Long id, @Valid @RequestBody CancelRequest body) {
+        return service.cancel(id, body.reason());
     }
 
     @PutMapping("/requests/{id}/approve")
@@ -49,7 +62,7 @@ public class ManagerRequestController {
 
     @PutMapping("/requests/{id}/order")
     public PurchaseResponse order(@PathVariable Long id, @Valid @RequestBody(required = false) OrderRequest body) {
-        return service.markOrdered(id, body == null ? null : body.orderReference());
+        return service.markOrdered(id, body == null ? null : body.orderReference(), body == null ? null : body.actualTotal());
     }
 
     @PutMapping("/requests/{id}/deliver")

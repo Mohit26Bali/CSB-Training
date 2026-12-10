@@ -27,6 +27,7 @@ import com.hackathon.procurement.repo.UserRepository;
  * monthly budget, so the dashboard starts healthy.
  */
 @Component
+@org.springframework.core.annotation.Order(10)
 @ConditionalOnProperty(name = "app.seed.enabled", havingValue = "true")
 public class DataInitializer implements CommandLineRunner {
 
@@ -73,9 +74,11 @@ public class DataInitializer implements CommandLineRunner {
     private final PurchaseRequestRepository requests;
     private final PasswordEncoder encoder;
     private final BigDecimal monthlyBudget;
+    private final java.time.Clock clock;
 
     public DataInitializer(UserRepository users, PurchaseRequestRepository requests, PasswordEncoder encoder,
-                           @Value("${app.budget.monthly-limit}") BigDecimal monthlyBudget) {
+                           @Value("${app.budget.monthly-limit}") BigDecimal monthlyBudget, java.time.Clock clock) {
+        this.clock = clock;
         this.users = users;
         this.requests = requests;
         this.encoder = encoder;
@@ -100,8 +103,8 @@ public class DataInitializer implements CommandLineRunner {
 
     private void seedRequests() {
         Random random = new Random(19);
-        LocalDateTime now = LocalDateTime.now();
-        LocalDateTime monthStart = YearMonth.now().atDay(1).atStartOfDay();
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime monthStart = YearMonth.from(now).atDay(1).atStartOfDay();
         BigDecimal thisMonthLimit = monthlyBudget.multiply(new BigDecimal("0.7")); // keep the demo comfortably in budget
         BigDecimal thisMonthSpend = BigDecimal.ZERO;
         List<String> managers = MANAGERS.stream().map(m -> m[0]).toList();
@@ -133,23 +136,20 @@ public class DataInitializer implements CommandLineRunner {
                         approve = false; // would push this month's demo spend over the cap: reject instead
                     }
                     if (!approve) {
-                        r.reject(manager, REJECTIONS.get(random.nextInt(REJECTIONS.size())));
+                        r.reject(manager, REJECTIONS.get(random.nextInt(REJECTIONS.size())), decided);
                     } else {
-                        r.approve(manager);
+                        r.approve(manager, decided);
                         if (!decided.isBefore(monthStart)) {
                             thisMonthSpend = thisMonthSpend.add(r.getEstimatedTotal());
                         }
                         int stage = random.nextInt(100); // approved, ordered or delivered, depending on age
                         if (daysAgo > 14 && stage < 70) {
-                            r.markOrdered("PO-" + (10000 + random.nextInt(90000)));
-                            r.setOrderedAt(min(decided.plusDays(1 + random.nextInt(3)), now));
+                            r.markOrdered("PO-" + (10000 + random.nextInt(90000)), null, min(decided.plusDays(1 + random.nextInt(3)), now));
                             if (stage < 45) {
-                                r.markDelivered();
-                                r.setDeliveredAt(min(r.getOrderedAt().plusDays(2 + random.nextInt(8)), now));
+                                r.markDelivered(min(r.getOrderedAt().plusDays(2 + random.nextInt(8)), now));
                             }
                         } else if (daysAgo > 7 && stage < 30) {
-                            r.markOrdered("PO-" + (10000 + random.nextInt(90000)));
-                            r.setOrderedAt(min(decided.plusDays(1), now));
+                            r.markOrdered("PO-" + (10000 + random.nextInt(90000)), null, min(decided.plusDays(1), now));
                         }
                     }
                     r.setDecidedAt(decided);

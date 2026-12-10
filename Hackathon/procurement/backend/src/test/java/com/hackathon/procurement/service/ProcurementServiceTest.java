@@ -215,7 +215,7 @@ class ProcurementServiceTest {
         assertNotNull(d.oldestPendingAt());
         StatusTotal pending = d.byStatus().stream().filter(s -> s.status().equals("PENDING")).findFirst().orElseThrow();
         assertEquals(1, pending.count());
-        assertEquals(5, d.byStatus().size());
+        assertEquals(7, d.byStatus().size());
 
         loginAs("emp1", Role.EMPLOYEE);
         assertEquals(0, service.mySummary("emp1").stream().filter(s -> s.status().equals("PENDING")).findFirst().orElseThrow().count());
