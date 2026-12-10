@@ -1,161 +1,205 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import { agentApi, complaintApi } from '../../api/endpoints'
-import type { Complaint, ComplaintStatus, PriorityName } from '../../api/types'
-import { PriorityChip } from '../../components/Chips'
+import type { Complaint, PriorityName } from '../../api/types'
+import { Target } from '../../components/ComplaintParts'
+import { Confirm, Pager, SearchBox } from '../../components/parts'
 import { useToast } from '../../components/Toast'
-import { Button, EmptyState, ErrorState, formatDate, LoadingState, PageHeader, StatusBadge, statusLabel } from '../../components/ui'
-import { useDebounced } from '../../hooks'
+import { Button, EmptyState, ErrorState, LoadingState, PageHeader, PriorityBadge, SelectField, StatusBadge } from '../../components/ui'
+import { cleanFilter, formatDay, QUEUE_TABS, statusLabel, tabFilter } from '../../format'
+import { useDebounced, useMediaQuery } from '../../hooks'
+import { useRefreshAll } from '../../queries'
 
-type Tab = 'ACTIVE' | 'ALL' | ComplaintStatus
-const tabs: Tab[] = ['ACTIVE', 'OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED', 'ALL']
+function StartButton({ c }: { c: Complaint }) {
+  const toast = useToast()
+  const refresh = useRefreshAll()
+  const start = useMutation({
+    mutationFn: () => agentApi.setStatus(c.id, 'IN_PROGRESS', ''),
+    onSuccess: () => {
+      toast.success(`${c.number} is yours`)
+      refresh()
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  if (c.status !== 'OPEN') return null
+  return (
+    <Button compact loading={start.isPending} onClick={() => start.mutate()} aria-label={`Start work on ${c.number}`}>
+      Start work
+    </Button>
+  )
+}
+
+function OpenLink({ c }: { c: Complaint }) {
+  return (
+    <Link to={`/complaints/${c.id}`} className="link inline-flex min-h-11 items-center font-semibold" aria-label={`Open ${c.number}, ${c.subject}`}>
+      {c.number}
+    </Link>
+  )
+}
 
 export function QueuePage() {
-  const toast = useToast()
-  const queryClient = useQueryClient()
-  const [tab, setTab] = useState<Tab>('ACTIVE')
-  const [priority, setPriority] = useState('')
-  const [category, setCategory] = useState('')
-  const [assignee, setAssignee] = useState('')
+  const [params] = useSearchParams()
+  const [tab, setTab] = useState(params.get('tab') ?? 'active')
+  const [priority, setPriority] = useState<PriorityName | ''>((params.get('priority') as PriorityName | null) ?? '')
+  const [category, setCategory] = useState(params.get('category') ?? '')
+  const [assignee, setAssignee] = useState(params.get('assignee') ?? '')
+  const [overdue, setOverdue] = useState(params.get('overdue') === 'true')
   const [search, setSearch] = useState('')
-  const debouncedSearch = useDebounced(search)
+  const [page, setPage] = useState(0)
+  const wide = useMediaQuery('(min-width: 1280px)')
+  const roomy = useMediaQuery('(min-width: 640px)')
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const size = roomy ? 20 : 10
+  const term = useDebounced(search.trim())
+
+  const filter = cleanFilter({ ...tabFilter(tab), priority: priority || undefined, category, assignee, overdue, search: term, page, size })
+  const list = useQuery({ queryKey: ['queue', filter], queryFn: () => agentApi.queue(filter), placeholderData: (previous) => previous, refetchInterval: 30_000 })
+  const counts = useQuery({ queryKey: ['counts'], queryFn: agentApi.counts, refetchInterval: 30_000 })
   const agents = useQuery({ queryKey: ['agents'], queryFn: agentApi.agents })
-  const meta = useQuery({ queryKey: ['meta'], queryFn: complaintApi.meta })
+  const meta = useQuery({ queryKey: ['meta'], queryFn: complaintApi.meta, staleTime: Infinity })
 
-  const list = useQuery({
-    queryKey: ['agent', 'queue', tab, priority, category, assignee, debouncedSearch],
-    queryFn: () =>
-      agentApi.queue({
-        status: tab === 'ACTIVE' || tab === 'ALL' ? undefined : tab,
-        priority: (priority || undefined) as PriorityName | undefined,
-        category: category || undefined,
-        assignee: assignee || undefined,
-        search: debouncedSearch || undefined,
-      }),
-    placeholderData: (previous) => previous,
-  })
-  const rows = (list.data ?? []).filter((c) => tab !== 'ACTIVE' || c.status === 'OPEN' || c.status === 'IN_PROGRESS')
-
-  const start = useMutation({
-    mutationFn: (c: Complaint) => agentApi.setStatus(c.id, 'IN_PROGRESS'),
-    onSuccess: (c) => toast.success(`You took ${c.number}`),
-    onError: (err) => toast.error(errorMessage(err)),
-    onSettled: () => queryClient.invalidateQueries(),
-  })
-  const busyId = start.isPending ? start.variables?.id : undefined
-  const filtered = priority !== '' || category !== '' || assignee !== '' || search !== ''
+  const reset = (fn: () => void) => {
+    fn()
+    setPage(0)
+  }
+  const countFor = (id: string): number | undefined => {
+    const c = counts.data
+    if (!c) return undefined
+    if (id === 'active') return c.active
+    if (id === 'all') return c.total
+    return c.byStatus[id as Complaint['status']] ?? 0
+  }
 
   return (
     <>
-      <PageHeader title="Complaint queue" subtitle="Most urgent first; within a priority, the longest waiting is on top." />
-      <div role="tablist" aria-label="Filter by status" className="mb-3 flex gap-1 overflow-x-auto">
-        {tabs.map((t) => (
-          <button
-            key={t}
-            role="tab"
-            aria-selected={tab === t}
-            onClick={() => setTab(t)}
-            className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${tab === t ? 'bg-brand-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
-          >
-            {t === 'ALL' ? 'Everything' : statusLabel(t)}
-          </button>
-        ))}
-      </div>
-      <div className="mb-5 flex flex-wrap gap-3">
-        <input
-          type="search"
-          aria-label="Search complaints"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search subject, CMP-2042 or customer"
-          className="min-w-56 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-        />
-        <select aria-label="Filter by priority" value={priority} onChange={(e) => setPriority(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
-          <option value="">Any priority</option>
-          {(meta.data?.priorities ?? []).map((p) => (
-            <option key={p} value={p}>
-              {statusLabel(p)}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Filter by category" value={category} onChange={(e) => setCategory(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
-          <option value="">Any category</option>
-          {(meta.data?.categories ?? []).map((c) => (
-            <option key={c} value={c}>
-              {statusLabel(c)}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Filter by assignee" value={assignee} onChange={(e) => setAssignee(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
-          <option value="">Anyone</option>
-          <option value="me">Assigned to me</option>
-          <option value="unassigned">Unassigned</option>
-          {(agents.data ?? []).map((a) => (
-            <option key={a.username} value={a.username}>
-              {a.fullname}
-            </option>
-          ))}
-        </select>
-        {filtered && (
-          <Button
-            variant="ghost"
-            onClick={() => {
-              setPriority('')
-              setCategory('')
-              setAssignee('')
-              setSearch('')
-            }}
-          >
-            Clear filters
-          </Button>
-        )}
+      <PageHeader title="Queue" subtitle="Most urgent first, then the longest waiting." />
+      <div role="group" aria-label="Show" className="mb-4 flex max-w-full overflow-x-auto border-b border-line">
+        {QUEUE_TABS.map((t) => {
+          const n = countFor(t.id)
+          return (
+            <button key={t.id} type="button" className="tab" aria-pressed={tab === t.id} onClick={() => reset(() => setTab(t.id))}>
+              {t.label}
+              {n !== undefined && <span className="ml-1 text-muted"> ({n})</span>}
+            </button>
+          )
+        })}
       </div>
 
-      {list.isPending ? (
-        <LoadingState />
-      ) : list.isError ? (
-        <ErrorState message={errorMessage(list.error)} onRetry={() => list.refetch()} />
-      ) : rows.length === 0 ? (
-        <EmptyState title={filtered ? 'No complaints match your filters' : 'Nothing here. The queue is clear.'} />
-      ) : (
-        <ul className="space-y-3">
-          {rows.map((c) => (
-            <li key={c.id} className={`rounded-xl border bg-white p-4 shadow-sm ${c.ageDays >= 3 ? 'border-amber-300' : 'border-slate-200'}`}>
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-500">{c.number}</span>
+      <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="sm:col-span-2">
+          <SearchBox label="Search" value={search} placeholder="Subject, words, customer or CMP-2042" onChange={(v) => reset(() => setSearch(v))} />
+        </div>
+        <div className="sm:hidden">
+          <Button variant="secondary" onClick={() => setFiltersOpen((o) => !o)} aria-expanded={filtersOpen} aria-controls="queue-filters">
+            {filtersOpen ? 'Hide filters' : 'Filters'}
+          </Button>
+        </div>
+        <div id="queue-filters" className={`${filtersOpen ? 'grid gap-3' : 'hidden'} sm:contents`}>
+          <SelectField label="Priority" value={priority} onChange={(e) => reset(() => setPriority(e.target.value as PriorityName | ''))}>
+            <option value="">Any priority</option>
+            {meta.data?.priorities.map((p) => (
+              <option key={p} value={p}>
+                {statusLabel(p)}
+              </option>
+            ))}
+          </SelectField>
+          <SelectField label="Category" value={category} onChange={(e) => reset(() => setCategory(e.target.value))}>
+            <option value="">Any category</option>
+            {meta.data?.categories.map((c) => (
+              <option key={c} value={c}>
+                {statusLabel(c)}
+              </option>
+            ))}
+          </SelectField>
+          <SelectField label="Assigned to" value={assignee} onChange={(e) => reset(() => setAssignee(e.target.value))}>
+            <option value="">Anyone</option>
+            <option value="me">Me</option>
+            <option value="unassigned">Nobody</option>
+            {agents.data?.map((a) => (
+              <option key={a.username} value={a.username}>
+                {a.fullname}
+              </option>
+            ))}
+          </SelectField>
+          <Confirm checked={overdue} onChange={(v) => reset(() => setOverdue(v))}>
+            Overdue only{counts.data ? ` (${counts.data.overdue})` : ''}
+          </Confirm>
+        </div>
+      </div>
+
+      {list.isLoading && <LoadingState label="Loading the queue…" />}
+      {list.isError && <ErrorState message={errorMessage(list.error)} onRetry={() => void list.refetch()} />}
+      {list.data && list.data.length === 0 && <EmptyState title="Nothing here" hint="Try another tab or fewer filters." />}
+
+      {list.data && list.data.length > 0 && wide && (
+        <div className="card overflow-x-auto">
+          <table className="w-full border-collapse text-left">
+            <thead>
+              <tr className="border-b border-line text-sm text-muted">
+                <th scope="col" className="px-4 py-3 font-semibold">Complaint</th>
+                <th scope="col" className="px-3 py-3 font-semibold">Priority</th>
+                <th scope="col" className="px-3 py-3 font-semibold">Status</th>
+                <th scope="col" className="px-3 py-3 font-semibold">Assigned to</th>
+                <th scope="col" className="px-4 py-3 font-semibold">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.data.map((c) => (
+                <tr key={c.id} className={`border-b border-line last:border-b-0 ${c.overdue ? 'bg-bad-soft/40' : ''}`}>
+                  <td className="max-w-xl px-4 py-2">
+                    <OpenLink c={c} /> <span className="font-medium">{c.subject}</span>
+                    <p className="text-sm text-muted">
+                      {c.customerName} · {statusLabel(c.category)} · {formatDay(c.createdAt)}
+                    </p>
+                    <p>
+                      <Target complaint={c} />
+                    </p>
+                  </td>
+                  <td className="px-3 py-2">
+                    <PriorityBadge priority={c.priority} />
+                  </td>
+                  <td className="px-3 py-2">
                     <StatusBadge status={c.status} />
-                    <PriorityChip priority={c.priority} />
-                    {c.ageDays >= 3 && <span className="text-xs font-semibold text-amber-700">Waiting {c.ageDays} days</span>}
-                  </div>
-                  <Link to={`/complaints/${c.id}`} className="mt-1 block font-semibold text-slate-900 hover:text-brand-700 hover:underline">
-                    {c.subject}
-                  </Link>
-                  <p className="text-sm text-slate-600">
-                    {c.customerName} · {statusLabel(c.category)} · filed {formatDate(c.createdAt)}
-                  </p>
-                  <p className="text-xs text-slate-500">{c.assigneeName ? `Assigned to ${c.assigneeName}` : 'Unassigned'}</p>
+                  </td>
+                  <td className="px-3 py-2 text-sm">{c.assigneeName ?? <span className="text-muted">Nobody</span>}</td>
+                  <td className="px-4 py-2 text-right">
+                    <StartButton c={c} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {list.data && list.data.length > 0 && !wide && (
+        <ul className="space-y-3">
+          {list.data.map((c) => (
+            <li key={c.id}>
+              <article className={`card space-y-2 p-4 ${c.overdue ? 'border-bad' : ''}`} aria-label={`${c.number}, ${c.subject}`}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <OpenLink c={c} />
+                  <StatusBadge status={c.status} />
+                  <PriorityBadge priority={c.priority} />
                 </div>
-                <div className="flex gap-2">
-                  {c.status === 'OPEN' && (
-                    <Button small loading={busyId === c.id} disabled={start.isPending} onClick={() => start.mutate(c)}>
-                      Start work
-                    </Button>
-                  )}
-                  <Link to={`/complaints/${c.id}`}>
-                    <Button variant="secondary" small>
-                      Open
-                    </Button>
-                  </Link>
-                </div>
-              </div>
+                <h2 className="font-display text-lg font-semibold">{c.subject}</h2>
+                <p className="text-sm text-muted">
+                  {c.customerName} · {statusLabel(c.category)} · {c.assigneeName ? `With ${c.assigneeName}` : 'Unassigned'}
+                </p>
+                <p>
+                  <Target complaint={c} />
+                </p>
+                <StartButton c={c} />
+              </article>
             </li>
           ))}
         </ul>
       )}
+      {list.data && <Pager page={page} onPage={setPage} count={list.data.length} size={size} />}
     </>
   )
 }

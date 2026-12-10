@@ -1,163 +1,94 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ApiError, errorMessage } from '../../api/client'
+import { errorMessage } from '../../api/client'
 import { complaintApi } from '../../api/endpoints'
-import type { ComplaintInput, ComplaintStatus } from '../../api/types'
-import { PriorityChip, Stars } from '../../components/Chips'
-import { useToast } from '../../components/Toast'
-import { Button, EmptyState, ErrorState, Field, formatDate, LoadingState, Modal, PageHeader, SelectField, StatusBadge, statusLabel, TextAreaField } from '../../components/ui'
+import type { ComplaintStatus } from '../../api/types'
+import { NewComplaintDialog } from '../../components/Dialogs'
+import { Pager, SearchBox } from '../../components/parts'
+import { Button, EmptyState, ErrorState, LoadingState, PageHeader, PriorityBadge, Segmented, StatusBadge } from '../../components/ui'
+import { cleanFilter, customerPrompt, formatDay, statusLabel } from '../../format'
 import { useDebounced } from '../../hooks'
 
-type Tab = 'ALL' | ComplaintStatus
-const tabs: Tab[] = ['ALL', 'OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED']
+const SIZE = 10
+const TABS: { value: '' | ComplaintStatus; label: string }[] = [
+  { value: '', label: 'All' },
+  { value: 'OPEN', label: 'Open' },
+  { value: 'IN_PROGRESS', label: 'In progress' },
+  { value: 'WAITING_ON_CUSTOMER', label: 'Waiting for you' },
+  { value: 'RESOLVED', label: 'Resolved' },
+  { value: 'CLOSED', label: 'Closed' },
+  { value: 'WITHDRAWN', label: 'Withdrawn' },
+]
 
 export function MyComplaintsPage() {
-  const [tab, setTab] = useState<Tab>('ALL')
+  const navigate = useNavigate()
+  const [status, setStatus] = useState<'' | ComplaintStatus>('')
   const [search, setSearch] = useState('')
+  const [page, setPage] = useState(0)
   const [filing, setFiling] = useState(false)
-  const debouncedSearch = useDebounced(search)
-  const list = useQuery({
-    queryKey: ['complaints', 'mine', tab, debouncedSearch],
-    queryFn: () => complaintApi.mine(tab === 'ALL' ? undefined : tab, debouncedSearch || undefined),
-    placeholderData: (previous) => previous,
-  })
-
+  const term = useDebounced(search.trim())
+  const filter = cleanFilter({ status: status || undefined, search: term, page, size: SIZE })
+  const list = useQuery({ queryKey: ['mine', filter], queryFn: () => complaintApi.mine(filter), placeholderData: (previous) => previous })
+  const filtered = status !== '' || term !== ''
   return (
     <>
-      <PageHeader title="My complaints" subtitle="Everything you have told us about, and what we did." actions={<Button onClick={() => setFiling(true)}>File a complaint</Button>} />
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div role="tablist" aria-label="Filter by status" className="flex gap-1 overflow-x-auto">
-          {tabs.map((t) => (
-            <button
-              key={t}
-              role="tab"
-              aria-selected={tab === t}
-              onClick={() => setTab(t)}
-              className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${tab === t ? 'bg-brand-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
-            >
-              {t === 'ALL' ? 'All' : statusLabel(t)}
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto">
-          <label htmlFor="search" className="sr-only">
-            Search complaints
-          </label>
-          <input id="search" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by subject or CMP-2042" className="w-64 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
-        </div>
+      <PageHeader title="My complaints" subtitle="Where each one stands, and what we need from you." actions={<Button onClick={() => setFiling(true)}>New complaint</Button>} />
+      <div className="mb-4 max-w-full overflow-x-auto border-b border-line">
+        <Segmented
+          label="Show"
+          value={status}
+          options={TABS}
+          onChange={(v) => {
+            setStatus(v)
+            setPage(0)
+          }}
+        />
       </div>
-
-      {list.isPending ? (
-        <LoadingState />
-      ) : list.isError ? (
-        <ErrorState message={errorMessage(list.error)} onRetry={() => list.refetch()} />
-      ) : list.data.length === 0 ? (
-        <EmptyState title={search || tab !== 'ALL' ? 'No complaints match' : 'You have not filed any complaints'} action={tab === 'ALL' && !search && <Button onClick={() => setFiling(true)}>File your first complaint</Button>} />
-      ) : (
+      <div className="mb-5">
+        <SearchBox
+          label="Search your complaints"
+          value={search}
+          placeholder="Subject or CMP-2042"
+          onChange={(v) => {
+            setSearch(v)
+            setPage(0)
+          }}
+        />
+      </div>
+      {list.isLoading && <LoadingState label="Loading your complaints…" />}
+      {list.isError && <ErrorState message={errorMessage(list.error)} onRetry={() => void list.refetch()} />}
+      {list.data && list.data.length === 0 && (
+        <EmptyState title={filtered ? 'Nothing matches' : 'No complaints yet'} hint={filtered ? 'Try another tab or word.' : 'If something goes wrong, tell us here.'} />
+      )}
+      {list.data && list.data.length > 0 && (
         <ul className="space-y-3">
-          {list.data.map((c) => (
-            <li key={c.id}>
-              <Link to={`/complaints/${c.id}`} className="block rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-brand-600 hover:shadow">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-slate-500">
-                      {c.number} · {statusLabel(c.category)} · filed {formatDate(c.createdAt)}
-                    </p>
-                    <h2 className="mt-0.5 font-semibold text-slate-900">{c.subject}</h2>
-                    {c.resolution ? <p className="mt-1 line-clamp-2 text-sm text-emerald-800">Resolution: {c.resolution}</p> : <p className="mt-1 line-clamp-1 text-sm text-slate-600">{c.description}</p>}
+          {list.data.map((c) => {
+            const prompt = customerPrompt(c)
+            return (
+              <li key={c.id}>
+                <article className={`card space-y-2 p-4 sm:p-5 ${c.status === 'WAITING_ON_CUSTOMER' ? 'border-accent' : ''}`} aria-label={`${c.number}, ${c.subject}`}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusBadge status={c.status} label={c.status === 'WAITING_ON_CUSTOMER' ? 'Waiting for you' : undefined} />
+                    <PriorityBadge priority={c.priority} />
+                    <span className="text-sm text-muted">
+                      {c.number} · {statusLabel(c.category)} · {formatDay(c.createdAt)}
+                    </span>
                   </div>
-                  <div className="flex flex-col items-end gap-1.5">
-                    <StatusBadge status={c.status} />
-                    <PriorityChip priority={c.priority} />
-                  </div>
-                </div>
-                <p className="mt-2 flex flex-wrap items-center gap-x-3 text-xs text-slate-500">
-                  <span>{c.assigneeName ? `Handled by ${c.assigneeName}` : 'Waiting for an agent'}</span>
-                  {c.rating ? <Stars value={c.rating} size="size-3.5" /> : c.canRate ? <span className="font-medium text-brand-700">Rate how we did</span> : null}
-                </p>
-              </Link>
-            </li>
-          ))}
+                  <h2 className="break-words font-display text-xl font-semibold">{c.subject}</h2>
+                  {c.resolution && <p className="line-clamp-2 text-muted">{c.resolution}</p>}
+                  {prompt && <p className="font-semibold text-accent">{prompt}</p>}
+                  <Link to={`/complaints/${c.id}`} className="btn btn-secondary btn-compact" aria-label={`Open ${c.number}`}>
+                    Open
+                  </Link>
+                </article>
+              </li>
+            )
+          })}
         </ul>
       )}
-      {filing && <FileModal onClose={() => setFiling(false)} />}
+      {list.data && <Pager page={page} onPage={setPage} count={list.data.length} size={SIZE} />}
+      {filing && <NewComplaintDialog onClose={() => setFiling(false)} onFiled={(c) => navigate(`/complaints/${c.id}`)} />}
     </>
-  )
-}
-
-function FileModal({ onClose }: { onClose: () => void }) {
-  const toast = useToast()
-  const navigate = useNavigate()
-  const queryClient = useQueryClient()
-  const meta = useQuery({ queryKey: ['meta'], queryFn: complaintApi.meta })
-  const [form, setForm] = useState<ComplaintInput>({ subject: '', description: '', category: '', priority: 'MEDIUM' })
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
-  const [formError, setFormError] = useState<string | null>(null)
-
-  const file = useMutation({
-    mutationFn: () => complaintApi.file(form),
-    onSuccess: (c) => {
-      toast.success(`Complaint ${c.number} filed`)
-      queryClient.invalidateQueries()
-      onClose()
-      navigate(`/complaints/${c.id}`)
-    },
-    onError: (err) => {
-      if (err instanceof ApiError && Object.keys(err.fieldErrors).length > 0) {
-        setFieldErrors(err.fieldErrors)
-        setFormError(null)
-      } else {
-        setFieldErrors({})
-        setFormError(errorMessage(err))
-      }
-    },
-  })
-  const set = (key: keyof ComplaintInput) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value }))
-
-  function submit(e: FormEvent) {
-    e.preventDefault()
-    setFieldErrors({})
-    setFormError(null)
-    file.mutate()
-  }
-
-  return (
-    <Modal title="File a complaint" onClose={onClose}>
-      <form onSubmit={submit} noValidate className="space-y-4">
-        {formError && (
-          <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
-            {formError}
-          </p>
-        )}
-        <Field label="Subject" placeholder="e.g. Charged twice for one order" maxLength={120} value={form.subject} onChange={set('subject')} error={fieldErrors.subject} />
-        <div className="grid grid-cols-2 gap-4">
-          <SelectField label="Category" value={form.category} onChange={set('category')} error={fieldErrors.category}>
-            <option value="">Choose…</option>
-            {(meta.data?.categories ?? []).map((c) => (
-              <option key={c} value={c}>
-                {statusLabel(c)}
-              </option>
-            ))}
-          </SelectField>
-          <SelectField label="How urgent?" value={form.priority} onChange={set('priority')} error={fieldErrors.priority}>
-            {(meta.data?.priorities ?? []).map((p) => (
-              <option key={p} value={p}>
-                {statusLabel(p)}
-              </option>
-            ))}
-          </SelectField>
-        </div>
-        <TextAreaField label="What happened?" rows={5} maxLength={2000} value={form.description} onChange={set('description')} error={fieldErrors.description} hint="Include order numbers, dates and who you spoke to." />
-        <div className="flex justify-end gap-2 pt-2">
-          <Button variant="secondary" onClick={onClose} disabled={file.isPending}>
-            Cancel
-          </Button>
-          <Button type="submit" loading={file.isPending}>
-            File complaint
-          </Button>
-        </div>
-      </form>
-    </Modal>
   )
 }

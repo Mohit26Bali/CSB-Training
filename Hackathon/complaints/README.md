@@ -34,46 +34,46 @@ Without the profile the app needs `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET`,
 
 ## Features
 
-- **Customer:** file a complaint (subject, details, category, priority); see own complaints with a status filter and search by subject or reference (CMP-2042); open one to follow a timeline (filed, assigned, status changes), read the resolution and rate how it was handled with 1 to 5 stars.
-- **Support agent:** a queue ordered by priority then waiting time, with filters for status, priority, category and assignee and search; start work in one click; assign and reassign; resolve with resolution notes, close; a statistics page with counts, resolution rate, average time to resolve, customer rating, a 7-day filed vs resolved chart, and breakdowns by priority and category.
+- **Customer:** file a complaint (and be shown an unfinished one about the same thing); follow it as a conversation with targets; reply, withdraw while open, confirm or reopen a resolution, and rate it; a searchable, paged list that says what is needed from them.
+- **Support agent:** a queue with tabs and counts, overdue flags, priority, category and assignee filters, search and paging; start work in one click; ask the customer and wait; reply, keep internal notes, correct priority or category, assign, resolve and close; a statistics page that links into the queue.
 - Priority, category filtering and complaint statistics (the case's bonus features).
 
 ## Business rules
 
 | Rule | Result |
 |---|---|
-| Subject, description, category and priority are mandatory; unknown categories and priorities are refused | `400` with a field error each |
-| A customer can only view their own complaints | `403` |
-| Only support agents change status or assignment, and only customers can file or rate | `403` |
-| The flow is OPEN, IN_PROGRESS, RESOLVED, CLOSED, one step at a time; a resolved complaint can go back to IN_PROGRESS; closed is final | `409`, the message lists what is allowed |
-| Resolution notes are mandatory to resolve; the customer sees them | `400` field error |
-| A complaint can be rated only once, only by its owner, and only after it is resolved | `409` / `403` |
-| Starting work takes the complaint for the agent if nobody owns it; work in progress cannot be left without an owner; only agents can be assignees | automatic / `400` |
+| Subject, description, category and priority are mandatory; unknown values are refused | `400` field errors |
+| A customer only ever sees and changes their own complaints, and never sees internal notes | `403` |
+| OPEN, IN_PROGRESS, WAITING_ON_CUSTOMER, RESOLVED, CLOSED; resolved can go back to work; CLOSED and WITHDRAWN are final | `409`, the message lists what is allowed |
+| Resolving needs notes; asking the customer needs the question; a customer reply resumes work and the wait does not count against the target | `400` / automatic |
+| A resolved complaint: the customer confirms it (closes) or reopens it with a reason within 7 days, which clears the old answer and rating | `400` / `409` |
+| An agent closing before those 7 days are up must give a reason; resolving a colleague's complaint needs a confirmation | `400` / `409` |
+| Withdraw only while OPEN; rate once, only after resolution | `409` |
+| Targets by priority (first reply / resolution): urgent 2 h / 1 day, high 8 h / 3 days, medium 24 h / 5 days, low 48 h / 10 days | overdue is flagged |
 
-**Concurrency:** every status, assignment and feedback change locks the complaint row (under `READ_COMMITTED`), so two agents resolving the same complaint resolve it once and a double-clicked rating counts once. The tests check both with parallel threads.
+**Concurrency:** every change locks the complaint row (under `READ_COMMITTED`). Parallel tests cover two agents resolving at once, a double-clicked rating, the customer reopening while an agent closes, and a reply against a resolve.
 
-The timeline is stored as events (filed, assigned, status changed, feedback), so it can never disagree with the complaint itself.
-The reference (CMP-2042) is the complaint id plus 2000. One page, `/complaints/{id}`, serves both roles, with agent controls only for agents.
+**Enums are stored as text.** On MySQL, Hibernate creates a plain enum field as a native `ENUM` column and never alters it, so a new value (this release adds `WAITING_ON_CUSTOMER`, `WITHDRAWN` and new event types) would be refused on an existing database. The entities map every enum as `varchar`, and `SchemaUpgrade` converts old columns once, on start. **Check it on a copy of your real database before relying on it**: it could only be tested here against H2.
+
+The timeline is stored as events, so it can never disagree with the complaint itself. The reference (CMP-2042) is the complaint id plus 2000.
 
 ## API
 
-All endpoints except login and register need `Authorization: Bearer <token>`.
+All endpoints except login, register and health need `Authorization: Bearer <token>`. Lists take optional `page` (from 0) and `size` (1 to 100).
 
 | Method | URL | Role | Purpose |
 |---|---|---|---|
-| POST | /api/auth/login | public | Log in, returns a token |
-| POST | /api/auth/register | public | Create an account (always the lowest role) |
-| GET | /api/auth/me | any | Current user |
+| GET | /api/health | public | Is the app up |
+| POST | /api/auth/login, /register | public | Log in; create a customer account |
+| GET | /api/auth/me, /api/complaints/meta | any | Current user; categories and priorities |
 | POST | /api/complaints | CUSTOMER | File `{subject, description, category, priority}` |
-| GET | /api/complaints/my?status=&search= | CUSTOMER | Own complaints |
-| GET | /api/complaints/meta | any | Categories and priorities |
+| GET | /api/complaints/my, /similar?category= | CUSTOMER | Own complaints; unfinished similar ones |
 | GET | /api/complaints/{id} | owner / agents | A complaint with its timeline |
-| POST | /api/complaints/{id}/feedback | CUSTOMER | Rate `{rating 1-5, comment?}` (once, after resolution) |
-| GET | /api/agent/complaints?status=&priority=&category=&assignee=&search= | SUPPORT_AGENT | The queue |
-| PUT | /api/agent/complaints/{id}/assign | SUPPORT_AGENT | Assign `{assignee}` (empty = unassigned) |
-| PUT | /api/agent/complaints/{id}/status | SUPPORT_AGENT | Move `{status, note?}` (note mandatory for RESOLVED) |
-| GET | /api/agent/agents | SUPPORT_AGENT | Agents with their active load |
-| GET | /api/agent/statistics | SUPPORT_AGENT | Counts, rating, breakdowns and the last 7 days |
+| POST | /api/complaints/{id}/messages, /withdraw, /confirm, /reopen, /feedback | CUSTOMER | Reply, withdraw, confirm, reopen, rate |
+| GET | /api/agent/complaints?status=&active=&priority=&category=&assignee=&overdue=&search= | SUPPORT_AGENT | The queue |
+| GET | /api/agent/complaints/counts, /agents, /statistics | SUPPORT_AGENT | Tab counts, agent loads, figures |
+| PUT | /api/agent/complaints/{id}/assign, /status, /triage | SUPPORT_AGENT | Assign; move `{status, note?, confirmNotMine?}`; correct priority or category |
+| POST | /api/agent/complaints/{id}/messages `{text, internal?}` | SUPPORT_AGENT | Reply or internal note |
 
 Errors share one shape, and validation errors list each bad field so the UI can mark the right input:
 
@@ -101,14 +101,21 @@ frontend/src      api (typed client) · auth (session, route guard) · component
 ```
 
 Controllers handle HTTP only, services hold the business rules, repositories only query.
-Data processing in the services uses Java Streams. Tables are created by Hibernate: `users`, `complaints` (customer and assignee FKs, status, resolution, rating) and `complaint_events` (the timeline).
+Lists are filtered, searched, sorted and counted in SQL. Tables are created by Hibernate: `users`, `complaints` (customer and assignee FKs, status, resolution, rating) and `complaint_events` (the timeline).
 
 ## Tests
 
 ```bash
 cd backend
-./mvnw test        # 26 tests on in-memory H2 (no MySQL needed): filing, visibility, resolution notes, status flow, timeline, assignment, feedback, queue order, statistics, roles, parallel updates
+./mvnw test        # 46 tests on in-memory H2 (no MySQL needed)
+
+cd frontend
+npm test           # 7 unit tests
+npm run build      # type-check and production build
+npm run e2e        # 31 browser tests in Edge/Chrome: both roles' workflows, 4 screen sizes, axe WCAG 2.2 AA in light and dark, 44 px targets, keyboard
 ```
+
+`npm run e2e` starts its own backend on port 8117 (in-memory H2 with the demo data, no MySQL and no real credentials) and Vite on 5117, so both ports must be free. `SHOTS=1 npx playwright test screenshots` refreshes `docs/review/evidence/after-*.png`.
 
 API walkthrough with the Postman CLI (backend must be running; the run is repeatable):
 
@@ -116,7 +123,7 @@ API walkthrough with the Postman CLI (backend must be running; the run is repeat
 postman collection run docs/postman/Complaints.postman_collection.json
 ```
 
-It runs 53 requests (84 assertions). It registers a fresh customer and creates uniquely titled complaints each run, so it can be run many times. You can also import the file into the Postman app.
+It runs 73 requests (118 assertions): the original ones (one now gives a reason for closing early) and folder 8 for the new behaviour.
 
 ## Configuration
 
@@ -124,15 +131,16 @@ Environment variables override the defaults in `application.properties`:
 `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET` (32+ characters) are required: the app names any that is missing and stops. The `dev`
 profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data).
 
-## Images
+Also optional: `APP_TIMEZONE` (default `Asia/Kolkata`: every time, target and chart day follows it). Targets (`app.targets.*`) and the reopen window (`app.reopen-days`) are in `application.properties`. Every response carries an `X-Request-Id`, which is also on every log line.
 
-The login-page photos in `frontend/public/hero` come from [Pexels](https://www.pexels.com) (free licence)
-and were downloaded with `../tools/fetch_images.py` using `images.json` (needs `PEXELS_API_KEY`).
+## Look and feel
+
+No stock photos: type and colour (plum, Source Serif and Source Sans, both self-hosted) carry the design in light and dark mode. Controls are at least 44 px, dialogs trap focus and return it, and the queue is a table on wide screens and cards on a phone. Demo passwords are only compiled into development builds. (`images*.json` and `../tools/fetch_images.py` are left from the earlier photo version; nothing uses them.)
 
 ## Known limitations
 
 - No attachments, no email or SMS notifications to the customer.
 - A closed complaint is final; a customer with a new problem files a new complaint.
-- Filtering, search and the queue order are done in memory (Java Streams), which is fine for one company's complaints but would need paging at scale.
+- Search uses `LIKE` over several columns, which would want a search index for very large volumes.
 - Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.

@@ -16,13 +16,13 @@ function Home() {
 
 function NotFound() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-2 px-4 text-center">
-      <p className="text-5xl font-semibold text-slate-300">404</p>
-      <p className="text-slate-600">That page doesn’t exist.</p>
-      <Link to="/" className="font-medium text-brand-700 hover:underline">
+    <main id="top" className="flex min-h-dvh flex-col items-center justify-center gap-2 px-4 text-center">
+      <p className="font-display text-5xl font-semibold text-muted">404</p>
+      <p className="text-muted">That page does not exist.</p>
+      <Link to="/" className="link">
         Go home
       </Link>
-    </div>
+    </main>
   )
 }
 

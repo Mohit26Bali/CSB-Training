@@ -14,8 +14,9 @@ export interface RegisterInput {
   fullname: string
 }
 
-export type ComplaintStatus = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED'
+export type ComplaintStatus = 'OPEN' | 'IN_PROGRESS' | 'WAITING_ON_CUSTOMER' | 'RESOLVED' | 'CLOSED' | 'WITHDRAWN'
 export type PriorityName = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT'
+export type CustomerAction = 'REPLY' | 'WITHDRAW' | 'CONFIRM' | 'REOPEN' | 'RATE'
 
 export interface Complaint {
   id: number
@@ -39,11 +40,17 @@ export interface Complaint {
   ageDays: number
   allowedNext: ComplaintStatus[]
   canRate: boolean
+  responseDueAt: string | null
+  resolutionDueAt: string | null
+  firstRespondedAt: string | null
+  overdue: boolean
+  reopenUntil: string | null
+  customerActions: CustomerAction[]
 }
 
 export interface TimelineEvent {
   id: number
-  type: 'FILED' | 'ASSIGNED' | 'STATUS_CHANGED' | 'FEEDBACK'
+  type: 'FILED' | 'ASSIGNED' | 'STATUS_CHANGED' | 'FEEDBACK' | 'REPLY' | 'NOTE' | 'TRIAGED'
   status: ComplaintStatus | null
   note: string | null
   actorName: string
@@ -74,6 +81,20 @@ export interface Agent {
   activeComplaints: number
 }
 
+export interface Similar {
+  count: number
+  items: Complaint[]
+}
+
+export interface QueueCounts {
+  byStatus: Partial<Record<ComplaintStatus, number>>
+  total: number
+  active: number
+  overdue: number
+  mine: number
+  unassigned: number
+}
+
 export interface Count {
   name: string
   count: number
@@ -101,12 +122,26 @@ export interface Statistics {
   byCategory: Count[]
   activeByPriority: Count[]
   lastSevenDays: DayCount[]
+  waitingOnCustomer: number
+  withdrawn: number
+  overdue: number
 }
 
 export interface QueueFilter {
   status?: ComplaintStatus
+  active?: boolean
   priority?: PriorityName
   category?: string
   assignee?: string
+  overdue?: boolean
   search?: string
+  page?: number
+  size?: number
+}
+
+export interface MineFilter {
+  status?: ComplaintStatus
+  search?: string
+  page?: number
+  size?: number
 }
