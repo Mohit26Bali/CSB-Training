@@ -34,53 +34,43 @@ Without the profile the app needs `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET`,
 
 ## Features
 
-- **Secure login** with JWT and role-based access. New sign-ups are always EMPLOYEE.
-- **Employee:** submit an expense (date, category, amount, description), see only their own expenses and status,
-  filter by status or category, search, see a summary of pending / approved / rejected totals, and read the
-  manager's reason when an expense is rejected.
-- **Manager:** a review queue of pending expenses, approve or reject (reason required), see who decided and when,
-  filter and search by employee, category or text, and a dashboard with totals and approved spend by category.
+- **Employee:** claim an expense with its receipt, correct or withdraw it while it is open, fix one a manager returns, and follow it to payment with its history.
+- **Manager:** a review queue with receipts, approve, reject or return for changes, give the second approval on large claims, mark approved claims paid with a reference, export a CSV for accounts, and a dashboard. Managers can claim too; another manager decides.
 
 ## Business rules
 
 | Rule | Result |
 |---|---|
-| Amount must be greater than zero (at most 2 decimal places) | `400` with a field error |
-| Expense date cannot be in the future | `400` with a field error |
-| Category must be one of the listed categories | `400` with a field error |
-| Rejection requires a reason | `400` with a field error |
-| Only managers can approve or reject | `403` for employees |
-| A processed expense cannot be processed again | `409` |
-| A manager cannot decide their own expense | `403` |
-| Employees see only their own expenses | list is filtered by the logged-in user |
+| Amount above zero, at most ₹5,00,000, two decimals; date not in the future and not older than 90 days | `400` field errors |
+| A receipt (PDF, PNG or JPEG, up to 5 MB, checked by content) is needed from ₹500 before approval; the web form asks for it when you submit | `409` on approval |
+| The same date, category and amount again needs a confirmation (`allowDuplicate`), and is marked for the manager | `409` until confirmed |
+| Above ₹50,000 two different managers must approve | `403` for the same one twice |
+| Nobody decides or pays their own claim | `403` |
+| Edit or withdraw only while pending or returned; rejection is final | `409` |
+| Payment covers approved claims only, all or none, with a reference | `409` / `400` |
 
-**Concurrency:** deciding an expense takes a row lock (under `READ_COMMITTED`), so two managers clicking at the
-same moment cannot both process it. The test suite checks this with parallel threads.
+The amounts and the age limit are `app.expense.*` in `application.properties`. Every change to a claim locks its row, under `READ_COMMITTED`.
+
+**Enums are stored as text.** On MySQL, Hibernate creates a plain enum field as a native `ENUM` column and never alters it, so the new statuses would be refused on an existing database. `SchemaUpgrade` converts old columns once, on start. **Check it on a copy of your real database first**: it could only be tested here against H2.
 
 ## API
 
-All endpoints except login and register need `Authorization: Bearer <token>`.
+All endpoints except login, register and health need `Authorization: Bearer <token>`. Lists take optional `page` (from 0) and `size` (1 to 100).
 
 | Method | URL | Role | Purpose |
 |---|---|---|---|
-| POST | `/api/auth/login` | public | Log in, returns a token |
-| POST | `/api/auth/register` | public | Create an employee account |
-| GET | `/api/auth/me` | any | Current user |
-| GET | `/api/expenses/categories` | any | Category values and labels |
-| POST | `/api/expenses` | EMPLOYEE | Submit `{expenseDate, category, amount, description}` |
-| GET | `/api/expenses/my?status=&category=&search=` | EMPLOYEE | Own expenses, newest first |
-| GET | `/api/expenses/my/summary` | EMPLOYEE | Counts and totals per status |
-| GET | `/api/manager/expenses?status=&category=&search=` | MANAGER | All expenses |
-| PUT | `/api/manager/expenses/{id}/approve` | MANAGER | Approve a pending expense |
-| PUT | `/api/manager/expenses/{id}/reject` | MANAGER | Reject with `{"reason": "..."}` |
-| GET | `/api/manager/dashboard` | MANAGER | Summary, approved spend by category, oldest pending |
+| GET | `/api/health` | public | Is the app up |
+| POST | `/api/auth/login`, `/api/auth/register` | public | Log in; create an employee account |
+| GET | `/api/expenses/categories`, `/my`, `/my/summary` | any | Categories; own claims and totals |
+| POST, PUT | `/api/expenses`, `/{id}`, `/{id}/withdraw` | any | Claim, correct, withdraw |
+| PUT, GET | `/api/expenses/{id}/receipt` | owner | Send the file as the request body; download it |
+| GET | `/api/expenses/{id}/history` | owner | What happened to it |
+| GET | `/api/manager/expenses`, `/{id}/receipt`, `/{id}/history` | MANAGER | All claims, receipts, history |
+| PUT | `/api/manager/expenses/{id}/approve`, `/reject`, `/return` | MANAGER | Decide or return |
+| POST | `/api/manager/payments` `{ids, reference}` | MANAGER | Mark as paid |
+| GET | `/api/manager/expenses/export?from=&to=`, `/api/manager/dashboard` | MANAGER | CSV; overview |
 
-Errors share one shape, and validation errors list each bad field so the UI can mark the right input:
-
-```json
-{ "status": 400, "error": "Bad Request", "message": "Amount must be greater than zero",
-  "fieldErrors": { "amount": "Amount must be greater than zero" }, "timestamp": "2026-10-30T17:20:00" }
-```
+Errors share one shape, with each bad field listed.
 
 ## Architecture
 
@@ -108,16 +98,16 @@ Tables: `users` (unique username, BCrypt password, role, enabled) and `expenses`
 
 ```bash
 cd backend
-./mvnw test        # 26 tests on in-memory H2 (no MySQL needed): rules, visibility, roles, concurrency, validation
+./mvnw test        # 43 tests on in-memory H2 (no MySQL needed)
+
+cd frontend
+npm test           # 5 unit tests
+npm run e2e        # 32 browser tests in Edge/Chrome: both roles, 4 screen sizes, axe WCAG 2.2 AA in light and dark, 44 px targets, keyboard
 ```
 
-API walkthrough with the Postman CLI (backend must be running; the run is repeatable):
+`npm run e2e` starts its own backend on port 8111 (in-memory H2 with the demo data) and Vite on 5111. `SHOTS=1 npx playwright test screenshots` refreshes the pictures.
 
-```bash
-postman collection run docs/postman/ExpenseManagement.postman_collection.json
-```
-
-It runs 36 requests (64 assertions). You can also import the file into the Postman app.
+With the backend running, `postman collection run docs/postman/*.json` runs 55 requests (96 assertions).
 
 ## Configuration
 
@@ -125,15 +115,14 @@ Environment variables override the defaults in `application.properties`:
 `DB_USERNAME`, `DB_PASSWORD` and `JWT_SECRET` (32+ characters) are required: the app names any that is missing and stops. The `dev`
 profile supplies a local user and signing key. Optional: `DB_URL`, `CORS_ORIGINS`, `SEED_DEMO_DATA` (`true` creates the demo data).
 
-## Images
+## Look and feel
 
-The login-page photos in `frontend/public/hero` come from [Pexels](https://www.pexels.com) (free licence) and were
-downloaded with `../tools/fetch_images.py` using `images.json` (needs `PEXELS_API_KEY`).
+No photos: type and colour (terracotta, Space Grotesk and Plus Jakarta Sans, both self-hosted) carry the design in light and dark. Controls are at least 44 px and dialogs trap focus. Demo passwords are only compiled into development builds. (`images*.json` are left from the earlier photo version.)
 
 ## Known limitations
 
 - Login throttling is in memory, so it resets on restart.
 - The JWT is kept in `sessionStorage`; a production system would use an httpOnly cookie.
-- Filtering and the dashboard are computed in memory (Java Streams). That is fine for a team's expenses, but a
+- Receipts are stored in the database and are not virus-scanned; a large organisation would use file storage and a scanner.
   large dataset would need database-side queries and paging.
 - Managers cannot submit their own expenses (the spec gives only employees that action).

@@ -27,6 +27,7 @@ import com.hackathon.expense.repo.UserRepository;
  * and expenses are only created when the table is empty.
  */
 @Component
+@org.springframework.core.annotation.Order(10)
 @ConditionalOnProperty(name = "app.seed.enabled", havingValue = "true")
 public class DataInitializer implements CommandLineRunner {
 

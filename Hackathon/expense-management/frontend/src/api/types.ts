@@ -1,5 +1,5 @@
 export type Role = 'MANAGER' | 'EMPLOYEE'
-export type ExpenseStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
+export type ExpenseStatus = 'PENDING' | 'AWAITING_SECOND' | 'RETURNED' | 'APPROVED' | 'REJECTED' | 'PAID' | 'WITHDRAWN'
 
 export interface Expense {
   id: number
@@ -15,13 +15,23 @@ export interface Expense {
   decidedBy: string | null
   decidedAt: string | null
   rejectionReason: string | null
+  managerNote: string | null
+  firstApprovedBy: string | null
+  paidBy: string | null
+  paidAt: string | null
+  paymentReference: string | null
+  hasReceipt: boolean
+  receiptRequired: boolean
+  possibleDuplicate: boolean
+  canEdit: boolean
 }
 
 export interface ExpenseInput {
   expenseDate: string
   category: string
-  amount: number
+  amount: number | null
   description: string
+  allowDuplicate: boolean
 }
 
 export interface CategoryOption {
@@ -36,6 +46,9 @@ export interface StatusSummary {
   approvedAmount: number
   rejectedCount: number
   rejectedAmount: number
+  paidCount: number
+  paidAmount: number
+  returnedCount: number
 }
 
 export interface CategoryTotal {
@@ -49,6 +62,16 @@ export interface ManagerDashboard {
   summary: StatusSummary
   approvedByCategory: CategoryTotal[]
   oldestPendingAt: string | null
+  toPayCount: number
+  toPayAmount: number
+  awaitingSecondCount: number
+}
+
+export interface HistoryEntry {
+  status: ExpenseStatus
+  actor: string
+  note: string | null
+  at: string
 }
 
 export interface AuthResponse {
@@ -69,4 +92,6 @@ export interface ExpenseFilter {
   status?: ExpenseStatus
   category?: string
   search?: string
+  page?: number
+  size?: number
 }

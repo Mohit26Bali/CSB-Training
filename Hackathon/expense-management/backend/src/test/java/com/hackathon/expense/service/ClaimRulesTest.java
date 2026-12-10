@@ -50,6 +50,7 @@ class ClaimRulesTest {
     @Autowired ReceiptRepository receipts;
     @Autowired ExpenseEventRepository events;
     @Autowired UserRepository users;
+    @Autowired com.hackathon.expense.config.HistoryBackfill backfill;
 
     static final byte[] PDF = "%PDF-1.4 x".getBytes(StandardCharsets.US_ASCII);
     static final byte[] PNG = { (byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0 };
@@ -237,6 +238,19 @@ class ClaimRulesTest {
         assertEquals(1, service.allExpenses(null, "travel", "employee", 0, 1).size());
         assertEquals(0, service.allExpenses(null, null, "%", null, null).size());
         assertThrows(FieldValidationException.class, () -> service.allExpenses(null, null, null, 0, 500));
+    }
+
+    @Test
+    void anOldClaimGetsItsHistoryRebuiltOnce() throws Exception {
+        com.hackathon.expense.entity.Expense old = new com.hackathon.expense.entity.Expense(users.findByUsername("emp").orElseThrow(), LocalDate.now(),
+                com.hackathon.expense.entity.ExpenseCategory.MEALS, BigDecimal.TEN, "From before");
+        old.decide(com.hackathon.expense.entity.ExpenseStatus.REJECTED, "mgr", "No receipt");
+        Long id = expenses.save(old).getId();
+        backfill.run(new org.springframework.boot.DefaultApplicationArguments());
+        backfill.run(new org.springframework.boot.DefaultApplicationArguments());
+        emp();
+        assertEquals(List.of("PENDING", "REJECTED"), service.history(id, "emp", false).stream().map(h -> h.status()).toList());
+        assertEquals("No receipt", service.history(id, "emp", false).get(1).note());
     }
 
     // ---------- parallel ----------

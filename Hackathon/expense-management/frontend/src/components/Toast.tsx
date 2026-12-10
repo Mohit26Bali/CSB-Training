@@ -25,40 +25,27 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     (kind: ToastKind, text: string) => {
       const id = nextId.current++
       setToasts((all) => [...all, { id, kind, text }])
-      window.setTimeout(() => dismiss(id), kind === 'error' ? 6000 : 3500)
+      window.setTimeout(() => dismiss(id), kind === 'error' ? 7000 : 4000)
     },
     [dismiss],
   )
 
-  const api = useMemo<ToastApi>(
-    () => ({ success: (text) => push('success', text), error: (text) => push('error', text) }),
-    [push],
-  )
+  const api = useMemo<ToastApi>(() => ({ success: (text) => push('success', text), error: (text) => push('error', text) }), [push])
 
   return (
     <ToastContext.Provider value={api}>
       {children}
-      <div
-        aria-live="polite"
-        className="pointer-events-none fixed inset-x-4 bottom-4 z-50 flex flex-col items-center gap-2 sm:left-auto sm:right-4 sm:items-end"
-      >
+      <div aria-live="polite" className="pointer-events-none fixed inset-x-4 bottom-4 z-[60] flex flex-col items-center gap-2 sm:left-auto sm:right-6 sm:items-end">
         {toasts.map((t) => (
           <div
             key={t.id}
             role={t.kind === 'error' ? 'alert' : 'status'}
-            className={`toast-in pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-lg border px-4 py-3 text-sm shadow-lg ${
-              t.kind === 'error'
-                ? 'border-rose-200 bg-rose-50 text-rose-900'
-                : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+            className={`toast-in card pointer-events-auto flex w-full max-w-sm items-start gap-3 border-l-4 px-4 py-3 ${
+              t.kind === 'error' ? 'border-l-[var(--bad)]' : 'border-l-[var(--ok)]'
             }`}
           >
-            <span className="flex-1">{t.text}</span>
-            <button
-              type="button"
-              onClick={() => dismiss(t.id)}
-              aria-label="Dismiss notification"
-              className="-mr-1 rounded px-1 text-lg leading-none opacity-60 hover:opacity-100"
-            >
+            <span className="flex-1 text-ink">{t.text}</span>
+            <button type="button" onClick={() => dismiss(t.id)} aria-label="Dismiss message" className="-my-1 -mr-2 grid size-11 place-items-center text-xl leading-none text-muted hover:text-ink">
               ×
             </button>
           </div>
