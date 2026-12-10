@@ -7,6 +7,7 @@ import org.springframework.context.ApplicationListener;
 
 import com.hackathon.appointment.config.RequiredSettings;
 
+@org.springframework.scheduling.annotation.EnableScheduling
 @SpringBootApplication
 public class AppointmentApplication {
 

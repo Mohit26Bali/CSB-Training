@@ -37,6 +37,7 @@ import com.hackathon.appointment.repo.UserRepository;
  * a past one and a cancelled one. Idempotent: users only when missing, providers and slots only when there are none.
  */
 @Component
+@org.springframework.core.annotation.Order(10)
 @ConditionalOnProperty(name = "app.seed.enabled", havingValue = "true")
 public class DataInitializer implements CommandLineRunner {
 
@@ -91,6 +92,7 @@ public class DataInitializer implements CommandLineRunner {
     public void run(String... args) {
         seedUsers(PROVIDERS, Role.SERVICE_PROVIDER, "provider123");
         seedUsers(CUSTOMERS, Role.CUSTOMER, "customer123");
+        seedUsers(List.<String[]>of(new String[] { "admin", "Practice Admin" }), Role.ADMIN, "admin123");
         if (providers.count() == 0) {
             seedSlotsAndAppointments();
         }

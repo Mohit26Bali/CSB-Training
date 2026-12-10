@@ -37,6 +37,7 @@ import com.hackathon.appointment.dto.SlotResponse;
 import com.hackathon.appointment.entity.Appointment;
 import com.hackathon.appointment.entity.AppointmentStatus;
 import com.hackathon.appointment.entity.Provider;
+import com.hackathon.appointment.repo.BlockedDayRepository;
 import com.hackathon.appointment.entity.Slot;
 import com.hackathon.appointment.entity.User;
 import com.hackathon.appointment.exception.BusinessRuleException;
@@ -61,7 +62,10 @@ public class AppointmentService {
 
     static final int MAX_DAYS_AHEAD = 60;
     static final int MAX_BULK = 24;
-    private static final Set<AppointmentStatus> LIVE = EnumSet.of(AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED);
+    static final Set<AppointmentStatus> LIVE = EnumSet.of(AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED);
+    /** The appointments that occupy their slot: the live ones, and past ones that were recorded as attended or not. */
+    private static final Set<AppointmentStatus> HOLDING = EnumSet.of(AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED,
+            AppointmentStatus.COMPLETED, AppointmentStatus.NO_SHOW);
 
     private final ProviderRepository providers;
     private final SlotRepository slots;
@@ -76,7 +80,15 @@ public class AppointmentService {
     static final int DEFAULT_PAGE_SIZE = 20;
     static final int MAX_PAGE_SIZE = 100;
 
-    public AppointmentService(ProviderRepository providers, SlotRepository slots, AppointmentRepository appointments, UserRepository users, Clock clock) {
+    private final BlockedDayRepository blockedDays;
+    private final NoticeService notices;
+    private final BookingRules rules;
+
+    public AppointmentService(ProviderRepository providers, SlotRepository slots, AppointmentRepository appointments, UserRepository users, Clock clock,
+                              BlockedDayRepository blockedDays, NoticeService notices, BookingRules rules) {
+        this.blockedDays = blockedDays;
+        this.notices = notices;
+        this.rules = rules;
         this.clock = clock;
         this.providers = providers;
         this.slots = slots;
@@ -92,10 +104,11 @@ public class AppointmentService {
         LocalDateTime now = LocalDateTime.now(clock);
         LocalDateTime to = now.plusDays(14);
         Set<Long> taken = appointments.findLiveBetween(LIVE, now, to).stream().map(a -> a.getSlot().getId()).collect(Collectors.toSet());
-        Map<Long, List<Slot>> free = slots.findOpenBetween(now, to).stream().filter(s -> !taken.contains(s.getId()))
+        Map<Long, List<Slot>> free = slots.findOpenBetween(rules.earliestStart(now), to).stream().filter(s -> !taken.contains(s.getId()))
                 .collect(Collectors.groupingBy(s -> s.getProvider().getId()));
         String q = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
         return providers.findAllByOrderByIdAsc().stream()
+                .filter(p -> p.getUser().isEnabled())
                 .filter(p -> q.isEmpty() || Stream.of(p.getUser().getFullname(), p.getTitle(), p.getLocation(), p.getDescription())
                         .anyMatch(s -> s != null && s.toLowerCase(Locale.ROOT).contains(q)))
                 .map(p -> {
@@ -107,10 +120,12 @@ public class AppointmentService {
     /** One provider's upcoming slots, each marked AVAILABLE or taken. Who took a slot is not shown. */
     @Transactional(readOnly = true)
     public List<SlotResponse> providerSlots(Long providerId, LocalDate from, Integer days) {
-        Provider provider = providers.findWithUserById(providerId).orElseThrow(() -> new ResourceNotFoundException("Provider " + providerId + " not found"));
+        Provider provider = providers.findWithUserById(providerId).filter(p -> p.getUser().isEnabled())
+                .orElseThrow(() -> new ResourceNotFoundException("Provider " + providerId + " not found"));
         LocalDateTime now = LocalDateTime.now(clock);
         LocalDate start = from == null || from.isBefore(now.toLocalDate()) ? now.toLocalDate() : from;
-        LocalDateTime lower = start.equals(now.toLocalDate()) ? now : start.atStartOfDay();
+        LocalDateTime earliest = rules.earliestStart(now);
+        LocalDateTime lower = start.atStartOfDay().isAfter(earliest) ? start.atStartOfDay() : earliest;
         return slotsWithAppointments(provider, lower, start.plusDays(range(days)).atStartOfDay(), false);
     }
 
@@ -123,7 +138,7 @@ public class AppointmentService {
     }
 
     private List<SlotResponse> slotsWithAppointments(Provider provider, LocalDateTime from, LocalDateTime to, boolean forProvider) {
-        Map<Long, Appointment> live = appointments.findForProviderBetween(provider, from, to).stream().filter(a -> LIVE.contains(a.getStatus()))
+        Map<Long, Appointment> live = appointments.findForProviderBetween(provider, from, to).stream().filter(a -> HOLDING.contains(a.getStatus()))
                 .collect(Collectors.toMap(a -> a.getSlot().getId(), a -> a, (a, b) -> a));
         return slots.findOpenFor(provider, from, to).stream().map(s -> SlotResponse.of(s, live.get(s.getId()), forProvider)).toList();
     }
@@ -147,22 +162,31 @@ public class AppointmentService {
         User customer = users.findByUsernameForUpdate(username).orElseThrow(() -> new ResourceNotFoundException("User " + username + " not found"));
         LocalDateTime now = LocalDateTime.now(clock);
         Optional<Appointment> existing = appointments.findFirstBySlotAndStatusIn(slot, LIVE);
+        if (existing.isPresent() && expired(existing.get(), now)) {
+            expire(existing.get());
+            existing = Optional.empty();
+        }
         if (existing.isPresent() && existing.get().getCustomer().getId().equals(customer.getId())) {
             return new Booking(AppointmentResponse.of(existing.get(), now), false);
         }
-        if (slot.isClosed()) {
-            throw new BusinessRuleException("This slot is no longer offered");
-        }
-        if (!slot.getStartTime().isAfter(now)) {
-            throw new FieldValidationException("slotId", "That time has already passed. Choose a later slot");
-        }
+        requireBookable(slot, now);
         if (existing.isPresent()) {
             throw new ConflictException("This slot has just been taken. Please choose another one");
         }
         if (appointments.countOwnOverlapping(customer, LIVE, slot.getStartTime(), slot.getEndTime()) > 0) {
             throw new ConflictException("You already have an appointment at that time");
         }
-        Appointment saved = appointments.save(new Appointment(slot, customer, clean(request.reason()), now));
+        if (appointments.countUpcoming(customer, LIVE, now, null) >= rules.maxUpcoming()) {
+            throw new ConflictException("You already have " + rules.maxUpcoming() + " upcoming appointments. Cancel one, or wait until one has passed");
+        }
+        if (appointments.countUpcoming(customer, LIVE, now, slot.getProvider().getId()) >= rules.maxPerProvider()) {
+            throw new ConflictException("You already have " + rules.maxPerProvider() + " upcoming appointments with "
+                    + slot.getProvider().getUser().getFullname());
+        }
+        Appointment made = new Appointment(slot, customer, clean(request.reason()), now);
+        made.setExpiresAt(rules.expiresAt(now, slot.getStartTime()));
+        Appointment saved = appointments.save(made);
+        notices.tell(slot.getProvider().getUser(), saved, customer.getFullname() + " asked for " + NoticeService.when(slot.getStartTime()));
         return new Booking(AppointmentResponse.of(saved, now), true);
     }
 
@@ -239,10 +263,17 @@ public class AppointmentService {
         Appointment appointment = detailed(id);
         requireLive(appointment, "cancelled");
         LocalDateTime now = LocalDateTime.now(clock);
-        if (!appointment.getSlot().getStartTime().isAfter(now.plusHours(AppointmentResponse.CANCEL_NOTICE_HOURS))) {
-            throw new BusinessRuleException("Appointments can be cancelled up to " + AppointmentResponse.CANCEL_NOTICE_HOURS + " hours before they start. Please contact the provider");
+        LocalDateTime start = appointment.getSlot().getStartTime();
+        if (!start.isAfter(now)) {
+            throw new BusinessRuleException("That appointment has already started");
         }
+        boolean late = !start.isAfter(now.plusHours(appointment.getSlot().getProvider().getNoticeHours()));
         appointment.cancel(username, clean(reason), now);
+        if (late) {
+            appointment.markLate();
+        }
+        notices.tell(appointment.getSlot().getProvider().getUser(), appointment, appointment.getCustomer().getFullname() + " cancelled "
+                + NoticeService.when(start) + (late ? " (late notice)" : ""));
         return AppointmentResponse.of(appointment, now);
     }
 
@@ -251,25 +282,53 @@ public class AppointmentService {
     @PreAuthorize("hasRole('SERVICE_PROVIDER')")
     @Transactional(readOnly = true)
     public List<SlotResponse> mySlots(String username, LocalDate from, Integer days) {
-        Provider provider = providerOf(username);
-        LocalDate start = from == null ? LocalDate.now(clock) : from;
-        return slotsWithAppointments(provider, start.atStartOfDay(), start.plusDays(range(days)).atStartOfDay(), true);
+        return slotsOf(providerOf(username), from, days, true);
     }
 
     @PreAuthorize("hasRole('SERVICE_PROVIDER')")
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public SlotResponse createSlot(String username, SlotBody body) {
-        Provider provider = lockProvider(username);
-        LocalDateTime start = LocalDateTime.of(body.date(), body.startTime());
-        Slot slot = newSlot(provider, start, body.minutes());
-        return SlotResponse.of(slots.save(slot), null, true);
+        return create(lockProvider(username), body);
     }
 
     /** Cuts the window from fromTime to toTime into consecutive slots of the given length (at most 24). All or nothing. */
     @PreAuthorize("hasRole('SERVICE_PROVIDER')")
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public List<SlotResponse> createBulk(String username, BulkSlotBody body) {
-        Provider provider = lockProvider(username);
+        return createMany(lockProvider(username), body);
+    }
+
+    // The administrator manages any provider's slots, but is never shown who booked them or why.
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @Transactional(readOnly = true)
+    public List<SlotResponse> slotsForAdmin(Long providerId, LocalDate from, Integer days) {
+        return slotsOf(providerById(providerId), from, days, false);
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public SlotResponse createSlotForAdmin(Long providerId, SlotBody body) {
+        return create(lockProvider(providerById(providerId).getUser().getUsername()), body);
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public List<SlotResponse> createBulkForAdmin(Long providerId, BulkSlotBody body) {
+        return createMany(lockProvider(providerById(providerId).getUser().getUsername()), body);
+    }
+
+    private List<SlotResponse> slotsOf(Provider provider, LocalDate from, Integer days, boolean withCustomers) {
+        LocalDate start = from == null ? LocalDate.now(clock) : from;
+        return slotsWithAppointments(provider, start.atStartOfDay(), start.plusDays(range(days)).atStartOfDay(), withCustomers);
+    }
+
+    private SlotResponse create(Provider provider, SlotBody body) {
+        Slot slot = newSlot(provider, LocalDateTime.of(body.date(), body.startTime()), body.minutes());
+        return SlotResponse.of(slots.save(slot), null, true);
+    }
+
+    private List<SlotResponse> createMany(Provider provider, BulkSlotBody body) {
         if (!body.toTime().isAfter(body.fromTime())) {
             throw new FieldValidationException("toTime", "End time must be after the start time");
         }
@@ -289,6 +348,10 @@ public class AppointmentService {
         return slots.saveAll(created).stream().map(s -> SlotResponse.of(s, null, true)).toList();
     }
 
+    private Provider providerById(Long id) {
+        return providers.findWithUserById(id).orElseThrow(() -> new ResourceNotFoundException("Provider " + id + " not found"));
+    }
+
     private Slot newSlot(Provider provider, LocalDateTime start, int minutes) {
         LocalDateTime now = LocalDateTime.now(clock);
         if (!start.isAfter(now)) {
@@ -300,6 +363,9 @@ public class AppointmentService {
         LocalDateTime end = start.plusMinutes(minutes);
         if (!end.toLocalDate().equals(start.toLocalDate()) && !end.toLocalTime().equals(LocalTime.MIDNIGHT)) {
             throw new FieldValidationException("minutes", "A slot must end on the same day it starts");
+        }
+        if (blockedDays.existsByProviderAndDate(provider, start.toLocalDate())) {
+            throw new ConflictException(start.toLocalDate() + " is blocked. Unblock the day first");
         }
         if (slots.countOverlapping(provider, start, end) > 0) {
             throw new ConflictException("You already have a slot that overlaps " + start.toLocalTime() + " to " + end.toLocalTime() + " on " + start.toLocalDate());
@@ -315,6 +381,18 @@ public class AppointmentService {
         if (!slot.getProvider().getUser().getUsername().equals(username)) {
             throw new ForbiddenActionException("You can only withdraw your own slots");
         }
+        withdraw(slot);
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void closeSlotForAdmin(Long providerId, Long id) {
+        Slot slot = slots.findByIdForUpdate(id).filter(x -> x.getProvider().getId().equals(providerId))
+                .orElseThrow(() -> new ResourceNotFoundException("Slot " + id + " not found"));
+        withdraw(slot);
+    }
+
+    private void withdraw(Slot slot) {
         if (slot.isClosed()) {
             throw new InvalidStatusException("This slot has already been withdrawn");
         }
@@ -353,10 +431,13 @@ public class AppointmentService {
             throw new InvalidStatusException("Only a pending appointment can be confirmed (this one is " + appointment.getStatus() + ")");
         }
         LocalDateTime now = LocalDateTime.now(clock);
-        if (!appointment.getSlot().getStartTime().isAfter(now)) {
-            throw new BusinessRuleException("That appointment time has already passed");
+        if (appointment.isAwaitingCustomer()) {
+            throw new InvalidStatusException("You proposed this time. It is waiting for the customer to agree");
         }
+        requireInTime(appointment, now);
         appointment.confirm(username, now);
+        notices.tell(appointment.getCustomer(), appointment, appointment.getSlot().getProvider().getUser().getFullname() + " confirmed "
+                + NoticeService.when(appointment.getSlot().getStartTime()));
         return AppointmentResponse.of(appointment, now);
     }
 
@@ -375,6 +456,8 @@ public class AppointmentService {
             throw new BusinessRuleException("A past appointment cannot be cancelled");
         }
         appointment.cancel(username, why, now);
+        notices.tell(appointment.getCustomer(), appointment, appointment.getSlot().getProvider().getUser().getFullname() + " cancelled "
+                + NoticeService.when(appointment.getSlot().getStartTime()) + ": " + why);
         return AppointmentResponse.of(appointment, now);
     }
 
@@ -385,6 +468,165 @@ public class AppointmentService {
             throw new ForbiddenActionException("This appointment is not on your calendar");
         }
         slots.findByIdForUpdate(peek.getSlotId());
+    }
+
+    // ---------- moving an appointment, agreeing to a new time, and what happened ----------
+
+    @PreAuthorize("hasRole('CUSTOMER')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AppointmentResponse rescheduleOwn(String username, Long id, Long slotId) {
+        AppointmentRepository.Peek peek = appointments.peek(id).orElseThrow(() -> notFound(id));
+        if (!peek.getCustomerUsername().equals(username)) {
+            throw new ForbiddenActionException("You can only move your own appointments");
+        }
+        return move(id, peek.getSlotId(), slotId, false);
+    }
+
+    /** The new time waits for the customer's agreement. */
+    @PreAuthorize("hasRole('SERVICE_PROVIDER')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AppointmentResponse rescheduleAsProvider(String username, Long id, Long slotId) {
+        AppointmentRepository.Peek peek = appointments.peek(id).orElseThrow(() -> notFound(id));
+        if (!peek.getProviderUsername().equals(username)) {
+            throw new ForbiddenActionException("This appointment is not on your calendar");
+        }
+        return move(id, peek.getSlotId(), slotId, true);
+    }
+
+    /** Both slots are locked, lowest id first so two moves cannot deadlock, and then the customer, as in booking. */
+    private AppointmentResponse move(Long id, Long fromId, Long toId, boolean byProvider) {
+        if (fromId.equals(toId)) {
+            throw new FieldValidationException("slotId", "That is the time it already has");
+        }
+        Slot first = lockSlot(Math.min(fromId, toId));
+        Slot second = lockSlot(Math.max(fromId, toId));
+        Slot target = first.getId().equals(toId) ? first : second;
+        Appointment appointment = detailed(id);
+        LocalDateTime now = LocalDateTime.now(clock);
+        User customer = users.findByUsernameForUpdate(appointment.getCustomer().getUsername()).orElseThrow();
+        requireLive(appointment, "moved");
+        Provider provider = appointment.getSlot().getProvider();
+        LocalDateTime was = appointment.getSlot().getStartTime();
+        if (!was.isAfter(now.plusHours(provider.getNoticeHours()))) {
+            throw new BusinessRuleException("It is too late to move this appointment: that is possible up to " + provider.getNoticeHours()
+                    + " hours before it starts");
+        }
+        if (!target.getProvider().getId().equals(provider.getId())) {
+            throw new FieldValidationException("slotId", "Choose a time with the same provider");
+        }
+        requireBookable(target, now);
+        Optional<Appointment> holder = appointments.findFirstBySlotAndStatusIn(target, LIVE);
+        if (holder.isPresent() && expired(holder.get(), now)) {
+            expire(holder.get());
+        } else if (holder.isPresent()) {
+            throw new ConflictException("That time has just been taken. Please choose another one");
+        }
+        if (appointments.countOtherOverlapping(customer, id, LIVE, target.getStartTime(), target.getEndTime()) > 0) {
+            throw new ConflictException((byProvider ? "The customer has" : "You already have") + " another appointment at that time");
+        }
+        appointment.reschedule(target, byProvider, rules.expiresAt(now, target.getStartTime()));
+        String change = NoticeService.when(was) + " to " + NoticeService.when(target.getStartTime());
+        if (byProvider) {
+            notices.tell(customer, appointment, provider.getUser().getFullname() + " proposes moving " + change + ". Please accept or cancel");
+        } else {
+            notices.tell(provider.getUser(), appointment, customer.getFullname() + " asks to move " + change);
+        }
+        return AppointmentResponse.of(appointment, now);
+    }
+
+    private Slot lockSlot(Long id) {
+        return slots.findByIdForUpdate(id).orElseThrow(() -> new ResourceNotFoundException("Slot " + id + " not found"));
+    }
+
+    /** The customer agrees to the time their provider proposed. */
+    @PreAuthorize("hasRole('CUSTOMER')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AppointmentResponse accept(String username, Long id) {
+        AppointmentRepository.Peek peek = appointments.peek(id).orElseThrow(() -> notFound(id));
+        if (!peek.getCustomerUsername().equals(username)) {
+            throw new ForbiddenActionException("You can only answer for your own appointments");
+        }
+        lockSlot(peek.getSlotId());
+        Appointment appointment = detailed(id);
+        if (appointment.getStatus() != AppointmentStatus.PENDING || !appointment.isAwaitingCustomer()) {
+            throw new InvalidStatusException("There is no new time waiting for your answer");
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        requireInTime(appointment, now);
+        appointment.confirm(username, now);
+        notices.tell(appointment.getSlot().getProvider().getUser(), appointment, appointment.getCustomer().getFullname() + " accepted "
+                + NoticeService.when(appointment.getSlot().getStartTime()));
+        return AppointmentResponse.of(appointment, now);
+    }
+
+    /** Whether the customer came. Can be corrected between the two. */
+    @PreAuthorize("hasRole('SERVICE_PROVIDER')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AppointmentResponse recordOutcome(String username, Long id, String outcome) {
+        AppointmentStatus result = switch (outcome.trim().toUpperCase(Locale.ROOT)) {
+            case "COMPLETED" -> AppointmentStatus.COMPLETED;
+            case "NO_SHOW" -> AppointmentStatus.NO_SHOW;
+            default -> throw new FieldValidationException("outcome", "Choose completed or no-show");
+        };
+        lockOwned(username, id);
+        Appointment appointment = detailed(id);
+        if (!HOLDING.contains(appointment.getStatus()) || appointment.getStatus() == AppointmentStatus.PENDING) {
+            throw new InvalidStatusException("Only a confirmed appointment can be recorded (this one is " + appointment.getStatus() + ")");
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (appointment.getSlot().getStartTime().isAfter(now)) {
+            throw new BusinessRuleException("That appointment has not started yet");
+        }
+        appointment.recordOutcome(result);
+        return AppointmentResponse.of(appointment, now);
+    }
+
+    private void requireBookable(Slot slot, LocalDateTime now) {
+        if (slot.isClosed() || !slot.getProvider().getUser().isEnabled()) {
+            throw new BusinessRuleException("This slot is no longer offered");
+        }
+        if (!slot.getStartTime().isAfter(now)) {
+            throw new FieldValidationException("slotId", "That time has already passed. Choose a later slot");
+        }
+        if (slot.getStartTime().isBefore(rules.earliestStart(now))) {
+            throw new FieldValidationException("slotId", "Book at least " + rules.minLeadMinutes() + " minutes ahead. Choose a later slot");
+        }
+    }
+
+    /** A request that ran out of time cannot be agreed to, even if the sweep has not reached it yet. */
+    private void requireInTime(Appointment appointment, LocalDateTime now) {
+        if (!appointment.getSlot().getStartTime().isAfter(now)) {
+            throw new BusinessRuleException("That appointment time has already passed");
+        }
+        if (expired(appointment, now)) {
+            throw new BusinessRuleException("This request has expired");
+        }
+    }
+
+    private static boolean expired(Appointment a, LocalDateTime now) {
+        return a.getStatus() == AppointmentStatus.PENDING && a.getExpiresAt() != null && !a.getExpiresAt().isAfter(now);
+    }
+
+    private void expire(Appointment a) {
+        a.expire();
+        notices.tell(a.getCustomer(), a, "Your request for " + NoticeService.when(a.getSlot().getStartTime()) + " with "
+                + a.getSlot().getProvider().getUser().getFullname() + " was not answered in time and has expired");
+    }
+
+    /** One expired request, under its slot's lock. Used by the sweep; does nothing if it was answered meanwhile. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public boolean expireIfDue(Long id) {
+        AppointmentRepository.Peek peek = appointments.peek(id).orElse(null);
+        if (peek == null) {
+            return false;
+        }
+        lockSlot(peek.getSlotId());
+        Appointment appointment = detailed(id);
+        if (!expired(appointment, LocalDateTime.now(clock))) {
+            return false;
+        }
+        expire(appointment);
+        return true;
     }
 
     // ---------- providers: profile and dashboard ----------
@@ -400,6 +642,9 @@ public class AppointmentService {
     public ProviderResponse updateProfile(String username, ProfileBody body) {
         Provider provider = providerOf(username);
         provider.update(body.title().trim(), clean(body.description()), clean(body.location()));
+        if (body.noticeHours() != null) {
+            provider.setNoticeHours(body.noticeHours());
+        }
         return ProviderResponse.of(provider, 0, null);
     }
 
@@ -412,7 +657,7 @@ public class AppointmentService {
         LocalDateTime weekEnd = today.plusDays(7).atStartOfDay();
         // the next seven days only: bounded however many appointments the provider has ever had
         Set<Long> taken = appointments.findForProviderBetween(provider, today.atStartOfDay(), weekEnd).stream()
-                .filter(a -> LIVE.contains(a.getStatus())).map(a -> a.getSlot().getId()).collect(Collectors.toSet());
+                .filter(a -> HOLDING.contains(a.getStatus())).map(a -> a.getSlot().getId()).collect(Collectors.toSet());
         List<Slot> week = slots.findOpenFor(provider, today.atStartOfDay(), weekEnd);
         List<DayCount> days = IntStream.range(0, 7).mapToObj(i -> {
             LocalDate d = today.plusDays(i);

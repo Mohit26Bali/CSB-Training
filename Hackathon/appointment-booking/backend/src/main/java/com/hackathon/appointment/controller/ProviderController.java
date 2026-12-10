@@ -17,6 +17,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.hackathon.appointment.dto.PracticeBodies;
+import com.hackathon.appointment.service.ScheduleService;
 import com.hackathon.appointment.dto.AppointmentResponse;
 import com.hackathon.appointment.dto.BulkSlotBody;
 import com.hackathon.appointment.dto.ProfileBody;
@@ -36,8 +38,10 @@ import jakarta.validation.Valid;
 public class ProviderController {
 
     private final AppointmentService service;
+    private final ScheduleService schedule;
 
-    public ProviderController(AppointmentService service) {
+    public ProviderController(AppointmentService service, ScheduleService schedule) {
+        this.schedule = schedule;
         this.service = service;
     }
 
@@ -95,5 +99,46 @@ public class ProviderController {
     @GetMapping("/dashboard")
     public ProviderDashboard dashboard(Authentication authentication) {
         return service.dashboard(authentication.getName());
+    }
+
+    @PutMapping("/appointments/{id}/reschedule")
+    public AppointmentResponse reschedule(@PathVariable Long id, @Valid @RequestBody PracticeBodies.Reschedule body, Authentication authentication) {
+        return service.rescheduleAsProvider(authentication.getName(), id, body.slotId());
+    }
+
+    @PutMapping("/appointments/{id}/outcome")
+    public AppointmentResponse outcome(@PathVariable Long id, @Valid @RequestBody PracticeBodies.Outcome body, Authentication authentication) {
+        return service.recordOutcome(authentication.getName(), id, body.outcome());
+    }
+
+    @GetMapping("/hours")
+    public List<PracticeBodies.Hour> hours(Authentication authentication) {
+        return schedule.hours(authentication.getName());
+    }
+
+    @PutMapping("/hours")
+    public List<PracticeBodies.Hour> saveHours(@Valid @RequestBody PracticeBodies.Hours body, Authentication authentication) {
+        return schedule.saveHours(authentication.getName(), body.hours());
+    }
+
+    @PostMapping("/hours/generate")
+    public PracticeBodies.Generated generate(@Valid @RequestBody PracticeBodies.Generate body, Authentication authentication) {
+        return schedule.generate(authentication.getName(), body.weeks());
+    }
+
+    @GetMapping("/blocked")
+    public List<PracticeBodies.Blocked> blocked(Authentication authentication) {
+        return schedule.blocked(authentication.getName());
+    }
+
+    @PostMapping("/blocked")
+    public ResponseEntity<PracticeBodies.Blocked> block(@Valid @RequestBody PracticeBodies.Block body, Authentication authentication) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(schedule.block(authentication.getName(), body));
+    }
+
+    @DeleteMapping("/blocked/{id}")
+    public ResponseEntity<Void> unblock(@PathVariable Long id, Authentication authentication) {
+        schedule.unblock(authentication.getName(), id);
+        return ResponseEntity.noContent().build();
     }
 }

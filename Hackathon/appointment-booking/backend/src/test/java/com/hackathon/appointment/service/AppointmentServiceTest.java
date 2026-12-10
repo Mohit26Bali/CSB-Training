@@ -306,17 +306,20 @@ class AppointmentServiceTest {
     }
 
     @Test
-    void cancellingNeedsTwoHoursNotice() {
+    void cancellingInsideTheNoticePeriodIsAllowedButMarkedLate() {
         Slot soon = slot(dentist, LocalDateTime.now().plusMinutes(90), 30);
         AppointmentResponse a = book("c1", soon);
-        assertFalse(a.canCancel());
+        assertTrue(a.canCancel());
+        assertTrue(a.cancelIsLate());
+        assertFalse(a.canReschedule());
         loginAs("c1", Role.CUSTOMER);
-        BusinessRuleException e = assertThrows(BusinessRuleException.class, () -> service.cancelOwn("c1", a.id(), null));
-        assertTrue(e.getMessage().contains("2 hours"));
+        AppointmentResponse late = service.cancelOwn("c1", a.id(), null);
+        assertEquals("CANCELLED", late.status());
+        assertTrue(late.lateCancel());
         Slot enough = slot(dentist, LocalDateTime.now().plusHours(3), 30);
         AppointmentResponse b = book("c2", enough);
         loginAs("c2", Role.CUSTOMER);
-        assertEquals("CANCELLED", service.cancelOwn("c2", b.id(), null).status());
+        assertFalse(service.cancelOwn("c2", b.id(), null).lateCancel());
     }
 
     // ---------- the provider's decisions ----------

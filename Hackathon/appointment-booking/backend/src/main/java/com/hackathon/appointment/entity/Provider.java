@@ -32,6 +32,18 @@ public class Provider {
     @Column(length = 100)
     private String location;
 
+    /** Cancelling later than this before the start is recorded as late; rescheduling is no longer possible. */
+    @Column(nullable = false, columnDefinition = "int default 2")
+    private int noticeHours = 2;
+
+    public int getNoticeHours() {
+        return noticeHours;
+    }
+
+    public void setNoticeHours(int noticeHours) {
+        this.noticeHours = noticeHours;
+    }
+
     protected Provider() {
     }
 

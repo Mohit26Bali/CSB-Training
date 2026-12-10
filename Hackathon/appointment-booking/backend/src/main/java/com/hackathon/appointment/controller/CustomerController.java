@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.hackathon.appointment.dto.PracticeBodies;
 import com.hackathon.appointment.dto.AppointmentRequest;
 import com.hackathon.appointment.dto.AppointmentResponse;
 import com.hackathon.appointment.dto.ProviderResponse;
@@ -65,6 +66,17 @@ public class CustomerController {
     @PostMapping("/appointments/{id}/cancel")
     public AppointmentResponse cancelWithReason(@PathVariable Long id, @Valid @RequestBody(required = false) ReasonBody body, Authentication authentication) {
         return service.cancelOwn(authentication.getName(), id, body == null ? null : body.reason());
+    }
+
+    @PostMapping("/appointments/{id}/reschedule")
+    public AppointmentResponse reschedule(@PathVariable Long id, @Valid @RequestBody PracticeBodies.Reschedule body, Authentication authentication) {
+        return service.rescheduleOwn(authentication.getName(), id, body.slotId());
+    }
+
+    /** Agrees to a new time the provider proposed. */
+    @PostMapping("/appointments/{id}/accept")
+    public AppointmentResponse accept(@PathVariable Long id, Authentication authentication) {
+        return service.accept(authentication.getName(), id);
     }
 
     /** The original form, kept so existing clients keep working: the reason is a query parameter. Prefer POST /appointments/{id}/cancel. */

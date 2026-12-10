@@ -36,6 +36,36 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
 
     boolean existsBySlotAndStatusIn(Slot slot, Collection<AppointmentStatus> statuses);
 
+    /** How many appointments the customer holds that have not started yet, with one provider or (null) any. */
+    @Query("select count(a) from Appointment a where a.customer = :customer and a.status in :statuses and a.slot.startTime > :now "
+            + "and (:providerId is null or a.slot.provider.id = :providerId)")
+    long countUpcoming(@Param("customer") User customer, @Param("statuses") Collection<AppointmentStatus> statuses,
+                       @Param("now") LocalDateTime now, @Param("providerId") Long providerId);
+
+    @Query("select count(a) from Appointment a where a.customer = :customer and a.id <> :except and a.status in :statuses "
+            + "and a.slot.startTime < :end and a.slot.endTime > :start")
+    long countOtherOverlapping(@Param("customer") User customer, @Param("except") Long except,
+                               @Param("statuses") Collection<AppointmentStatus> statuses, @Param("start") LocalDateTime start,
+                               @Param("end") LocalDateTime end);
+
+    @Query("select a.id from Appointment a where a.status = com.hackathon.appointment.entity.AppointmentStatus.PENDING and a.expiresAt <= :now")
+    List<Long> expiredIds(@Param("now") LocalDateTime now);
+
+    @EntityGraph(attributePaths = "slot")
+    @Query("select a from Appointment a where a.status = com.hackathon.appointment.entity.AppointmentStatus.PENDING and a.expiresAt is null")
+    List<Appointment> pendingWithoutExpiry();
+
+    @Query("select a.id from Appointment a where a.slot.provider = :provider and a.status in :statuses and a.slot.startTime >= :from "
+            + "and a.slot.startTime < :to order by a.slot.startTime")
+    List<Long> idsFor(@Param("provider") Provider provider, @Param("statuses") Collection<AppointmentStatus> statuses,
+                      @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
+    /** Erases booking notes of appointments that ended before the cutoff. */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("update Appointment a set a.reason = null where a.reason is not null and a.slot.id in "
+            + "(select s.id from Slot s where s.endTime < :cutoff)")
+    int eraseNotesBefore(@Param("cutoff") LocalDateTime cutoff);
+
     /** The customer's own live appointments that overlap [start, end), whoever the provider is. */
     @Query("select count(a) from Appointment a where a.customer = :customer and a.status in :statuses and a.slot.startTime < :end and a.slot.endTime > :start")
     long countOwnOverlapping(@Param("customer") User customer, @Param("statuses") Collection<AppointmentStatus> statuses,

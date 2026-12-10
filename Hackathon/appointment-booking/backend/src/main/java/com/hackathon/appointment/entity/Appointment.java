@@ -2,6 +2,9 @@ package com.hackathon.appointment.entity;
 
 import java.time.LocalDateTime;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -39,7 +42,8 @@ public class Appointment {
     private String reason;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 10)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(nullable = false, length = 20)
     private AppointmentStatus status = AppointmentStatus.PENDING;
 
     @Column(nullable = false)
@@ -55,6 +59,15 @@ public class Appointment {
 
     @Column(length = 300)
     private String cancelReason;
+
+    private LocalDateTime expiresAt;
+
+    /** True when the provider proposed a new time and the customer has not yet agreed. */
+    @Column(nullable = false, columnDefinition = "boolean default false")
+    private boolean awaitingCustomer;
+
+    @Column(nullable = false, columnDefinition = "boolean default false")
+    private boolean lateCancel;
 
     protected Appointment() {
     }
@@ -96,6 +109,45 @@ public class Appointment {
             this.cancelledBy = by;
             this.cancelReason = reason;
         }
+    }
+
+    /** Set at booking: when an unanswered request is released. */
+    public void setExpiresAt(LocalDateTime expiresAt) {
+        this.expiresAt = expiresAt;
+    }
+
+    public void expire() {
+        this.status = AppointmentStatus.EXPIRED;
+    }
+
+    /** Moves to another slot. It needs agreeing again: by the provider, or by the customer when the provider moved it. */
+    public void reschedule(Slot slot, boolean byProvider, LocalDateTime expiresAt) {
+        this.slot = slot;
+        this.status = AppointmentStatus.PENDING;
+        this.awaitingCustomer = byProvider;
+        this.expiresAt = expiresAt;
+        this.confirmedAt = null;
+        this.confirmedBy = null;
+    }
+
+    public void markLate() {
+        this.lateCancel = true;
+    }
+
+    public void recordOutcome(AppointmentStatus outcome) {
+        this.status = outcome;
+    }
+
+    public LocalDateTime getExpiresAt() {
+        return expiresAt;
+    }
+
+    public boolean isAwaitingCustomer() {
+        return awaitingCustomer;
+    }
+
+    public boolean isLateCancel() {
+        return lateCancel;
     }
 
     public Long getId() {

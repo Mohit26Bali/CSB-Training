@@ -61,6 +61,7 @@ public class SecurityConfig {
                     .requestMatchers("/api/auth/login", "/api/auth/register", "/api/health").permitAll()
                     // RULES-BEGIN (the generator replaces these lines for each new project)
                     .requestMatchers("/api/provider/**").hasRole("SERVICE_PROVIDER")
+                    .requestMatchers("/api/admin/**").hasRole("ADMIN")
                     .requestMatchers("/api/providers/**").authenticated()
                     .requestMatchers("/api/appointments/**").hasRole("CUSTOMER")
                     // RULES-END
