@@ -2,6 +2,8 @@ import { Link, Navigate, Route, Routes } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
 import { homePathFor, RequireRole } from './auth/RequireRole'
 import { Layout } from './components/Layout'
+import { AdminProviderPage } from './pages/admin/AdminProviderPage'
+import { AdminPage } from './pages/admin/AdminPage'
 import { MyAppointmentsPage } from './pages/customer/MyAppointmentsPage'
 import { ProviderPage } from './pages/customer/ProviderPage'
 import { ProvidersPage } from './pages/customer/ProvidersPage'
@@ -9,6 +11,7 @@ import { LoginPage } from './pages/LoginPage'
 import { AppointmentsPage } from './pages/provider/AppointmentsPage'
 import { CalendarPage } from './pages/provider/CalendarPage'
 import { DashboardPage } from './pages/provider/DashboardPage'
+import { HoursPage } from './pages/provider/HoursPage'
 import { ProfilePage } from './pages/provider/ProfilePage'
 import { RegisterPage } from './pages/RegisterPage'
 
@@ -50,6 +53,14 @@ export default function App() {
           <Route path="/provider/calendar" element={<CalendarPage />} />
           <Route path="/provider/appointments" element={<AppointmentsPage />} />
           <Route path="/provider/profile" element={<ProfilePage />} />
+          <Route path="/provider/hours" element={<HoursPage />} />
+        </Route>
+      </Route>
+
+      <Route element={<RequireRole role="ADMIN" />}>
+        <Route element={<Layout />}>
+          <Route path="/admin" element={<AdminPage />} />
+          <Route path="/admin/providers/:id" element={<AdminProviderPage />} />
         </Route>
       </Route>
 

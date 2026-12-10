@@ -4,6 +4,7 @@ import { errorMessage } from '../../api/client'
 import { PAGE_SIZE, providerApi } from '../../api/endpoints'
 import type { Appointment, AppointmentStatus } from '../../api/types'
 import { DateBlock } from '../../components/DateBlock'
+import { MoveModal } from '../../components/MoveModal'
 import { useToast } from '../../components/Toast'
 import { Button, EmptyState, ErrorState, Field, LoadingState, PageHeader, Segmented, StatusBadge } from '../../components/ui'
 import { longDay } from '../../dates'
@@ -18,7 +19,10 @@ const filters: { value: Filter; label: string }[] = [
   { value: '', label: 'All' },
   { value: 'PENDING', label: 'To confirm' },
   { value: 'CONFIRMED', label: 'Confirmed' },
+  { value: 'COMPLETED', label: 'Attended' },
+  { value: 'NO_SHOW', label: 'No-show' },
   { value: 'CANCELLED', label: 'Cancelled' },
+  { value: 'EXPIRED', label: 'Expired' },
 ]
 
 export function AppointmentsPage() {
@@ -28,6 +32,7 @@ export function AppointmentsPage() {
   const q = useDebounced(search)
   const [selected, setSelected] = useState<number[]>([])
   const [cancelling, setCancelling] = useState<Appointment | null>(null)
+  const [moving, setMoving] = useState<Appointment | null>(null)
   const [bulkBusy, setBulkBusy] = useState(false)
   const toast = useToast()
   const queryClient = useQueryClient()
@@ -47,6 +52,16 @@ export function AppointmentsPage() {
   const reset = (change: () => void) => {
     setSelected([])
     change()
+  }
+
+  const record = async (a: Appointment, outcome: 'COMPLETED' | 'NO_SHOW') => {
+    try {
+      await providerApi.outcome(a.id, outcome)
+      toast.success(`${a.number} recorded`)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+    queryClient.invalidateQueries()
   }
 
   // One at a time: each confirmation locks its own slot, and a failure (someone cancelled meanwhile) must not stop the rest.
@@ -124,12 +139,12 @@ export function AppointmentsPage() {
                 ) : (
                   <span className="block size-11 shrink-0" aria-hidden="true" />
                 )}
-                <DateBlock start={a.start} muted={a.status === 'CANCELLED' || a.phase === 'PAST'} />
+                <DateBlock start={a.start} muted={a.status === 'CANCELLED' || a.status === 'EXPIRED' || a.phase === 'PAST'} />
               </div>
               <div className="min-w-0 flex-1 basis-56 space-y-0.5">
                 <h2 className="flex flex-wrap items-center gap-3 text-lg font-semibold">
                   {a.customerName} <StatusBadge status={a.status} />
-                  {a.phase === 'PAST' && a.status !== 'CANCELLED' && <StatusBadge status="PAST" label="Past" />}
+                  {a.phase === 'PAST' && (a.status === 'CONFIRMED' || a.status === 'PENDING') && <StatusBadge status="PAST" label="Past" />}
                 </h2>
                 <p className="font-medium">
                   {longDay(a.start)}, {timeRange(a.start, a.end)}
@@ -138,6 +153,9 @@ export function AppointmentsPage() {
                   {a.number} · requested {formatDate(a.createdAt)}
                 </p>
                 {a.reason && <p className="text-muted">“{a.reason}”</p>}
+                {a.awaitingCustomer && <p className="text-[var(--preparing)]">Waiting for the customer to accept the time you proposed.</p>}
+                {a.status === 'PENDING' && !a.awaitingCustomer && a.expiresAt && a.phase === 'UPCOMING' && <p className="text-muted">Expires {formatDate(a.expiresAt)} if unanswered</p>}
+                {a.lateCancel && <p className="font-medium text-bad">Cancelled late</p>}
                 {a.status === 'CANCELLED' && (
                   <p className="font-medium text-bad">
                     Cancelled by {a.cancelledBy === a.customerUsername ? 'the customer' : a.cancelledBy}
@@ -145,13 +163,28 @@ export function AppointmentsPage() {
                   </p>
                 )}
               </div>
-              <div className="flex gap-2 self-center">
+              <div className="flex flex-wrap gap-2 self-center">
                 {a.canConfirm && (
                   <Button compact loading={confirm.isPending && confirm.variables === a.id} onClick={() => confirm.mutate(a.id)} aria-label={`Confirm ${a.number}`}>
                     Confirm
                   </Button>
                 )}
-                {a.status !== 'CANCELLED' && a.phase !== 'PAST' && (
+                {a.canRecordOutcome && a.status !== 'COMPLETED' && (
+                  <Button compact onClick={() => void record(a, 'COMPLETED')} aria-label={`Attended ${a.number}`}>
+                    Attended
+                  </Button>
+                )}
+                {a.canRecordOutcome && a.status !== 'NO_SHOW' && (
+                  <Button compact variant="secondary" onClick={() => void record(a, 'NO_SHOW')} aria-label={`No-show ${a.number}`}>
+                    No-show
+                  </Button>
+                )}
+                {a.canReschedule && (
+                  <Button compact variant="secondary" onClick={() => setMoving(a)} aria-label={`Move ${a.number}`}>
+                    Move
+                  </Button>
+                )}
+                {(a.status === 'PENDING' || a.status === 'CONFIRMED') && a.phase !== 'PAST' && (
                   <Button compact variant="secondary" onClick={() => setCancelling(a)} aria-label={`Cancel ${a.number}`}>
                     Cancel
                   </Button>
@@ -169,6 +202,7 @@ export function AppointmentsPage() {
         </div>
       )}
       {cancelling && <CancelModal appointment={cancelling} onClose={() => setCancelling(null)} />}
+      {moving && <MoveModal appointment={moving} asProvider onClose={() => setMoving(null)} />}
     </>
   )
 }

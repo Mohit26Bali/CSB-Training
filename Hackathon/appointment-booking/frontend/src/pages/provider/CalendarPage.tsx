@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
-import { ApiError, errorMessage } from '../../api/client'
+import { useState } from 'react'
+import { errorMessage } from '../../api/client'
 import { providerApi } from '../../api/endpoints'
-import type { BulkInput, Slot, SlotInput } from '../../api/types'
+import type { Slot } from '../../api/types'
+import { AddSlotsModal } from '../../components/AddSlotsModal'
 import { useToast } from '../../components/Toast'
-import { Button, ErrorState, Field, LoadingState, Modal, PageHeader, Segmented, StatusBadge } from '../../components/ui'
+import { Button, ErrorState, LoadingState, Modal, PageHeader, StatusBadge } from '../../components/ui'
 import { addDays, formatTime, isoDay, longDay, parseDay, weekday } from '../../dates'
 import { statusLabel, timeRange } from '../../format'
 import { CancelModal, type CancelTarget } from './CancelModal'
@@ -14,9 +15,11 @@ const tone: Record<Slot['status'], string> = {
   AVAILABLE: 'border-line-strong bg-surface',
   PENDING: 'border-[var(--preparing)] bg-[var(--preparing-soft)]',
   CONFIRMED: 'border-[var(--ready)] bg-[var(--ready-soft)]',
+  COMPLETED: 'border-line bg-sunken',
+  NO_SHOW: 'border-[var(--bad)] bg-[var(--bad-soft)]',
 }
 
-const word: Record<Slot['status'], string> = { AVAILABLE: 'Open', PENDING: 'Pending', CONFIRMED: 'Confirmed' }
+const word: Record<Slot['status'], string> = { AVAILABLE: 'Open', PENDING: 'Pending', CONFIRMED: 'Confirmed', COMPLETED: 'Attended', NO_SHOW: 'No-show' }
 
 export function CalendarPage() {
   const [today] = useState(() => isoDay(new Date()))
@@ -149,112 +152,24 @@ function SlotModal({ slot, onClose }: { slot: Slot; onClose: () => void }) {
                 </div>
               )}
             </dl>
+            {(slot.status === 'PENDING' || slot.status === 'CONFIRMED') && (
             <div className="flex flex-wrap justify-end gap-3">
-              <Button
-                variant="secondary"
-                onClick={() => slot.appointmentId && setCancelling({ id: slot.appointmentId, number: 'this appointment', customerName: slot.customerName ?? '', start: slot.start })}
-              >
-                Cancel appointment
-              </Button>
-              {slot.status === 'PENDING' && slot.appointmentId && (
-                <Button loading={confirm.isPending} onClick={() => confirm.mutate(slot.appointmentId as number, { onSuccess: onClose })}>
-                  Confirm
+                <Button
+                  variant="secondary"
+                  onClick={() => slot.appointmentId && setCancelling({ id: slot.appointmentId, number: 'this appointment', customerName: slot.customerName ?? '', start: slot.start })}
+                >
+                  Cancel appointment
                 </Button>
-              )}
-            </div>
+                {slot.status === 'PENDING' && slot.appointmentId && (
+                  <Button loading={confirm.isPending} onClick={() => confirm.mutate(slot.appointmentId as number, { onSuccess: onClose })}>
+                    Confirm
+                  </Button>
+                )}
+              </div>
+            )}
           </>
         )}
       </div>
-    </Modal>
-  )
-}
-
-type Mode = 'bulk' | 'single'
-
-function AddSlotsModal({ defaultDate, onClose }: { defaultDate: string; onClose: () => void }) {
-  const toast = useToast()
-  const queryClient = useQueryClient()
-  const [mode, setMode] = useState<Mode>('bulk')
-  const [single, setSingle] = useState<SlotInput>({ date: defaultDate, startTime: '09:00', minutes: 30 })
-  const [bulk, setBulk] = useState<BulkInput>({ date: defaultDate, fromTime: '09:00', toTime: '12:00', minutes: 30 })
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
-  const [formError, setFormError] = useState<string | null>(null)
-
-  const save = useMutation({
-    mutationFn: () => (mode === 'single' ? providerApi.createSlot(single).then(() => 1) : providerApi.createBulk(bulk).then((r) => r.length)),
-    onSuccess: (count) => {
-      toast.success(count === 1 ? 'Time added' : `${count} times added`)
-      queryClient.invalidateQueries()
-      onClose()
-    },
-    onError: (err) => {
-      if (err instanceof ApiError && Object.keys(err.fieldErrors).length > 0) {
-        setFieldErrors(err.fieldErrors)
-        setFormError(null)
-      } else {
-        setFieldErrors({})
-        setFormError(errorMessage(err))
-      }
-    },
-  })
-
-  function submit(e: FormEvent) {
-    e.preventDefault()
-    setFieldErrors({})
-    setFormError(null)
-    save.mutate()
-  }
-
-  return (
-    <Modal title="Add times" onClose={onClose}>
-      <form onSubmit={submit} noValidate className="space-y-4">
-        <Segmented
-          label="One time or many"
-          value={mode}
-          options={[
-            { value: 'bulk', label: 'A whole stretch' },
-            { value: 'single', label: 'One time' },
-          ]}
-          onChange={(m) => {
-            setMode(m)
-            setFieldErrors({})
-            setFormError(null)
-          }}
-          className="border-b border-line"
-        />
-        {formError && (
-          <p role="alert" className="border border-bad bg-bad-soft p-3 font-medium text-bad">
-            {formError}
-          </p>
-        )}
-        {mode === 'single' ? (
-          <>
-            <Field label="Date" type="date" value={single.date} onChange={(e) => setSingle((s) => ({ ...s, date: e.target.value }))} error={fieldErrors.date} />
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Starts at" type="time" value={single.startTime} onChange={(e) => setSingle((s) => ({ ...s, startTime: e.target.value }))} error={fieldErrors.startTime} />
-              <Field label="Length (minutes)" type="number" min={15} max={180} step={5} value={single.minutes} onChange={(e) => setSingle((s) => ({ ...s, minutes: e.target.value }))} error={fieldErrors.minutes} />
-            </div>
-          </>
-        ) : (
-          <>
-            <Field label="Date" type="date" value={bulk.date} onChange={(e) => setBulk((s) => ({ ...s, date: e.target.value }))} error={fieldErrors.date} />
-            <div className="grid gap-4 sm:grid-cols-3">
-              <Field label="From" type="time" value={bulk.fromTime} onChange={(e) => setBulk((s) => ({ ...s, fromTime: e.target.value }))} error={fieldErrors.fromTime} />
-              <Field label="To" type="time" value={bulk.toTime} onChange={(e) => setBulk((s) => ({ ...s, toTime: e.target.value }))} error={fieldErrors.toTime} />
-              <Field label="Each (minutes)" type="number" min={15} max={180} step={5} value={bulk.minutes} onChange={(e) => setBulk((s) => ({ ...s, minutes: e.target.value }))} error={fieldErrors.minutes} />
-            </div>
-            <p className="text-muted">The window is cut into back-to-back times: 09:00 to 12:00 in 30 minutes makes six. Up to 24 at a time.</p>
-          </>
-        )}
-        <div className="flex flex-wrap justify-end gap-3 pt-2">
-          <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
-            Cancel
-          </Button>
-          <Button type="submit" loading={save.isPending}>
-            {mode === 'single' ? 'Add time' : 'Add times'}
-          </Button>
-        </div>
-      </form>
     </Modal>
   )
 }

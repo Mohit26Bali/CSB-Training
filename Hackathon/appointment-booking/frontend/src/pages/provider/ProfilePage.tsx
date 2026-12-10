@@ -17,7 +17,7 @@ export function ProfilePage() {
 function ProfileForm({ provider }: { provider: Provider }) {
   const toast = useToast()
   const queryClient = useQueryClient()
-  const [form, setForm] = useState<ProfileInput>({ title: provider.title, description: provider.description ?? '', location: provider.location ?? '' })
+  const [form, setForm] = useState<ProfileInput>({ title: provider.title, description: provider.description ?? '', location: provider.location ?? '', noticeHours: provider.noticeHours })
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
 
@@ -58,6 +58,16 @@ function ProfileForm({ provider }: { provider: Provider }) {
           <Field label="Speciality" maxLength={60} value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} error={fieldErrors.title} hint="For example Dentist or Career counsellor" />
           <TextAreaField label="About you" rows={3} maxLength={400} value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} error={fieldErrors.description} />
           <Field label="Where" maxLength={100} value={form.location} onChange={(e) => setForm((f) => ({ ...f, location: e.target.value }))} error={fieldErrors.location} />
+          <Field
+            label="Notice for cancelling (hours)"
+            type="number"
+            min={0}
+            max={72}
+            value={form.noticeHours}
+            onChange={(e) => setForm((f) => ({ ...f, noticeHours: e.target.value }))}
+            error={fieldErrors.noticeHours}
+            hint="Later than this, a cancellation is marked late and the appointment cannot be moved"
+          />
           <div className="flex justify-end">
             <Button type="submit" loading={save.isPending}>
               Save profile

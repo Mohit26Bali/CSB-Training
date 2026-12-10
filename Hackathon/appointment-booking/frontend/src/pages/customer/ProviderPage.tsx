@@ -7,7 +7,6 @@ import type { Slot } from '../../api/types'
 import { ProviderPhoto } from '../../components/ProviderPhoto'
 import { useToast } from '../../components/Toast'
 import { Button, EmptyState, ErrorState, LoadingState, Modal, TextAreaField } from '../../components/ui'
-import { config } from '../../config'
 import { addDays, formatTime, isoDay, longDay, parseDay, weekday } from '../../dates'
 import { cancelDeadline, plural, timeRange } from '../../format'
 
@@ -152,12 +151,12 @@ export function ProviderPage() {
           )}
         </div>
       </section>
-      {picked && provider && <BookModal slot={picked} providerName={provider.name} onClose={() => setPicked(null)} />}
+      {picked && provider && <BookModal slot={picked} providerName={provider.name} noticeHours={provider.noticeHours} onClose={() => setPicked(null)} />}
     </>
   )
 }
 
-function BookModal({ slot, providerName, onClose }: { slot: Slot; providerName: string; onClose: () => void }) {
+function BookModal({ slot, providerName, noticeHours, onClose }: { slot: Slot; providerName: string; noticeHours: number; onClose: () => void }) {
   const toast = useToast()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -191,8 +190,8 @@ function BookModal({ slot, providerName, onClose }: { slot: Slot; providerName: 
             {error}
           </p>
         )}
-        <TextAreaField label="What is it about? (optional)" rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} hint="The provider reads this." />
-        <p className="text-muted">The provider confirms your request. You can cancel until {cancelDeadline(slot.start, config.cancelNoticeHours)}.</p>
+        <TextAreaField label="What is it about? (optional)" rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} hint="Only this provider reads it. It may hold health information, and is erased 90 days after the appointment." />
+        <p className="text-muted">The provider confirms your request. You can cancel until {cancelDeadline(slot.start, noticeHours)}; after that it is recorded as late.</p>
         <div className="flex flex-wrap justify-end gap-3">
           <Button variant="secondary" onClick={onClose} disabled={book.isPending}>
             Back

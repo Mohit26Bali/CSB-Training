@@ -1,4 +1,4 @@
-export type Role = 'CUSTOMER' | 'SERVICE_PROVIDER'
+export type Role = 'CUSTOMER' | 'SERVICE_PROVIDER' | 'ADMIN'
 
 export interface AuthResponse {
   token: string
@@ -14,7 +14,7 @@ export interface RegisterInput {
   fullname: string
 }
 
-export type AppointmentStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED'
+export type AppointmentStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'EXPIRED' | 'COMPLETED' | 'NO_SHOW'
 
 export interface Provider {
   id: number
@@ -24,12 +24,14 @@ export interface Provider {
   location: string | null
   freeSlots: number
   nextFree: string | null
+  noticeHours: number
 }
 
 export interface ProfileInput {
   title: string
   description: string
   location: string
+  noticeHours: string | number
 }
 
 /** status is AVAILABLE or the status of the live appointment holding the slot. */
@@ -40,7 +42,7 @@ export interface Slot {
   start: string
   end: string
   minutes: number
-  status: 'AVAILABLE' | 'PENDING' | 'CONFIRMED'
+  status: 'AVAILABLE' | 'PENDING' | 'CONFIRMED' | 'COMPLETED' | 'NO_SHOW'
   appointmentId: number | null
   customerName: string | null
   reason: string | null
@@ -83,6 +85,52 @@ export interface Appointment {
   phase: 'UPCOMING' | 'NOW' | 'PAST'
   canCancel: boolean
   canConfirm: boolean
+  expiresAt: string | null
+  /** the provider proposed a new time and the customer has not answered */
+  awaitingCustomer: boolean
+  lateCancel: boolean
+  noticeHours: number
+  cancelIsLate: boolean
+  canReschedule: boolean
+  canAccept: boolean
+  canRecordOutcome: boolean
+}
+
+export interface NoticeList {
+  unread: number
+  items: { id: number; message: string; appointmentId: number | null; createdAt: string; read: boolean }[]
+}
+
+export interface Hour {
+  dayOfWeek: number
+  fromTime: string
+  toTime: string
+  minutes: number
+}
+
+export interface BlockedDay {
+  id: number
+  date: string
+  reason: string
+  cancelled: number
+}
+
+export interface AdminProvider {
+  id: number
+  username: string
+  name: string
+  title: string
+  location: string | null
+  enabled: boolean
+  upcoming: number
+}
+
+export interface NewProvider {
+  username: string
+  fullname: string
+  password: string
+  title: string
+  location: string
 }
 
 export interface Dashboard {

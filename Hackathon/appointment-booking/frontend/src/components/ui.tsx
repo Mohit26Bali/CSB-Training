@@ -88,6 +88,9 @@ const statusStyle: Record<string, string> = {
   CONFIRMED: 'bg-[var(--ready-soft)] text-[var(--ready)]',
   CANCELLED: 'bg-[var(--bad-soft)] text-[var(--bad)]',
   AVAILABLE: 'bg-[var(--new-soft)] text-[var(--new)]',
+  COMPLETED: 'bg-[var(--ready-soft)] text-[var(--ready)]',
+  NO_SHOW: 'bg-[var(--bad-soft)] text-[var(--bad)]',
+  EXPIRED: 'bg-[var(--done-soft)] text-[var(--done)]',
   PAST: 'bg-[var(--done-soft)] text-[var(--done)]',
 }
 

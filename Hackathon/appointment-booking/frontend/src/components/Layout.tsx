@@ -4,6 +4,7 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { providerApi } from '../api/endpoints'
 import { useAuth } from '../auth/AuthContext'
 import { config, type NavItem } from '../config'
+import { Notices } from './Notices'
 import { ThemeToggle } from './ThemeToggle'
 import { Button } from './ui'
 
@@ -116,6 +117,7 @@ function CustomerFrame() {
           </div>
           <div className="ml-auto flex items-center gap-1">
             <span className="mr-2 hidden text-muted lg:block">{user?.fullname}</span>
+            <Notices />
             <div className="hidden items-center gap-1 sm:flex">
               <ThemeToggle />
               <Button variant="secondary" compact onClick={logout}>
@@ -141,17 +143,17 @@ function usePendingCount(): number {
   return dash.data?.pending ?? 0
 }
 
-function ProviderFrame() {
+function StaffFrame({ badge, home, notices }: { badge?: Record<string, number>; home: string; notices?: boolean }) {
   const { user, logout } = useAuth()
   const menu = useMenu()
-  const items = config.nav.SERVICE_PROVIDER
-  const badge = { '/provider/appointments': usePendingCount() }
+  const role = user!.role
+  const items = config.nav[role]
   return (
     <div className="min-h-dvh lg:pl-60">
       <SkipLink />
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-line bg-surface lg:flex">
         <div className="px-4 py-5">
-          <Brand to="/provider" />
+          <Brand to={home} />
           <p className="mt-1 pl-8 text-sm text-muted">Practice</p>
         </div>
         <div className="flex-1">
@@ -159,7 +161,12 @@ function ProviderFrame() {
         </div>
         <div className="border-t border-line p-4">
           <p className="font-medium text-ink">{user?.fullname}</p>
-          <p className="text-sm text-muted">{config.roleLabels.SERVICE_PROVIDER}</p>
+          <p className="text-sm text-muted">{config.roleLabels[role]}</p>
+          {notices && (
+            <div className="mt-3">
+              <Notices />
+            </div>
+          )}
           <div className="mt-3 flex items-center gap-1">
             <ThemeToggle />
             <Button variant="secondary" compact onClick={logout}>
@@ -171,8 +178,9 @@ function ProviderFrame() {
 
       <header className="sticky top-0 z-40 border-b border-line bg-ground lg:hidden">
         <div className="flex h-16 items-center justify-between gap-4 px-4 sm:px-6">
-          <Brand to="/provider" />
+          <Brand to={home} />
           <div className="flex items-center gap-1">
+            {notices && <Notices />}
             <div className="hidden items-center gap-1 sm:flex">
               <ThemeToggle />
               <Button variant="secondary" compact onClick={logout}>
@@ -195,9 +203,14 @@ function ProviderFrame() {
   )
 }
 
-/** App frame: the customer sees a top bar, the provider a side rail with the number of requests waiting. */
+function ProviderFrame() {
+  return <StaffFrame home="/provider" notices badge={{ '/provider/appointments': usePendingCount() }} />
+}
+
+/** App frame: the customer sees a top bar; a provider and the administrator a side rail. */
 export function Layout() {
   const { user } = useAuth()
   if (!user) return null
+  if (user.role === 'ADMIN') return <StaffFrame home="/admin" />
   return user.role === 'SERVICE_PROVIDER' ? <ProviderFrame /> : <CustomerFrame />
 }

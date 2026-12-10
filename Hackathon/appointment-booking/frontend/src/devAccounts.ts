@@ -11,4 +11,5 @@ export interface DemoAccount {
 export const devAccounts: DemoAccount[] = [
   { label: 'provider (Dr. Neha Mehta)', username: 'dr.mehta', password: 'provider123' },
   { label: 'customer with appointments', username: 'aarav.sharma', password: 'customer123' },
+  { label: 'administrator', username: 'admin', password: 'admin123' },
 ]

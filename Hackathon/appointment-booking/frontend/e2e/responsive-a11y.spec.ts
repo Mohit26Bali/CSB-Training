@@ -9,7 +9,7 @@ const sizes = [
   { name: 'desktop', width: 1440, height: 900 },
 ]
 
-const providerPages = ['/provider', '/provider/calendar', '/provider/appointments', '/provider/profile']
+const providerPages = ['/provider', '/provider/calendar', '/provider/appointments', '/provider/profile', '/provider/hours']
 
 /** A customer holding one waiting appointment, so the pages have something to show. */
 let customer: Awaited<ReturnType<typeof newCustomer>>
